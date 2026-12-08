@@ -10,23 +10,26 @@ import {
   esc, loadMonthRosterAndAvailability, renderRosterPage, getUnavailableForDate
 } from "./roster.js";
 import { renderCalendarPage } from "./calendar.js";
+import {
+  loadAllOtRecords, computeBalances, approveOrRejectRecord, renderOtPage
+} from "./ot.js";
 
-// --- Helpers ---
 function getHKToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
 }
 
-// --- Global App State ---
 const state = {
   user: null,
   currentPage: "dashboard",
-  selectedMonth: getHKToday().slice(0, 7), // Auto-locked to current HKT month
+  selectedMonth: getHKToday().slice(0, 7),
   employees: [],
   shifts: [],
   holidays: {},
   holidayMeta: null,
   rosterMap: {},
-  availabilityList: [],
+  rawAvailabilityList: [],
+  availabilityList: [], // rawAvailabilityList + approved OT Claims for selectedMonth
+  otRecords: [],
   settings: {
     officeStart: "09:00",
     officeEnd: "18:00",
@@ -50,6 +53,34 @@ function showToast(msg, type = "info") {
   setTimeout(() => el.classList.add("hidden"), 3500);
 }
 
+// Merge approved OT Comp-Off claims into availabilityList for conflict detection & Calendar display
+function syncMergedAvailability() {
+  const approvedClaims = state.otRecords
+    .filter(r => r.type === "CLAIM" && r.status === "APPROVED" && r.month === state.selectedMonth)
+    .map(r => ({
+      id: `ot_claim_${r.id}`,
+      isOtClaim: true,
+      userEmail: r.userEmail,
+      userName: r.userName,
+      startDate: r.date,
+      endDate: r.date,
+      type: "OT Comp-Off",
+      note: `${r.hours}h`
+    }));
+  state.availabilityList = [...state.rawAvailabilityList, ...approvedClaims]
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+
+function updateSidebarBadges() {
+  const pendingCount = state.otRecords.filter(r => r.status === "PENDING").length;
+  const otNav = document.querySelector('[data-nav="ot"]');
+  if (otNav) {
+    otNav.innerHTML = pendingCount > 0
+      ? `<span class="flex-1 text-left">OT & Claims</span><span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">${pendingCount}</span>`
+      : `OT & Claims`;
+  }
+}
+
 // --- Data Loaders ---
 async function loadHKHolidays() {
   try {
@@ -59,7 +90,6 @@ async function loadHKHolidays() {
     state.holidays = json.holidays || {};
     state.holidayMeta = { source: json.source, updatedAt: json.updatedAt, count: Object.keys(state.holidays).length };
   } catch (err) {
-    console.warn("HK Holidays not loaded yet:", err.message);
     state.holidays = {};
     state.holidayMeta = { source: "Not synced yet (Run GitHub Action)", updatedAt: "-", count: 0 };
   }
@@ -71,24 +101,28 @@ async function loadMasterData() {
     getDocs(collection(db, "shifts")),
     getDoc(doc(db, "settings", "global"))
   ]);
-
   state.employees = empSnap.docs.map(d => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   state.shifts = shiftSnap.docs.map(d => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-  if (setSnap.exists()) {
-    state.settings = { ...state.settings, ...setSnap.data() };
-  }
+  if (setSnap.exists()) state.settings = { ...state.settings, ...setSnap.data() };
 }
 
 async function loadSelectedMonthData(yearMonth = state.selectedMonth) {
   state.selectedMonth = yearMonth;
   const { rosterMap, availabilityList } = await loadMonthRosterAndAvailability(yearMonth);
   state.rosterMap = rosterMap;
-  state.availabilityList = availabilityList;
+  state.rawAvailabilityList = availabilityList;
+  syncMergedAvailability();
 }
 
-// --- Seed Default Rules & Shifts ---
+async function refreshOtData() {
+  state.otRecords = await loadAllOtRecords();
+  syncMergedAvailability();
+  updateSidebarBadges();
+}
+
+// --- Seed Defaults ---
 async function seedDefaults() {
   if (state.user.role !== "admin") return;
   await setDoc(doc(db, "settings", "global"), {
@@ -109,10 +143,8 @@ async function seedDefaults() {
     { id: "PRD_SAT", code: "PRD-SAT", name: "TWS PROD Batch (Saturday)", startTime: "20:00", endTime: "04:00", defaultOtHrs: 8.0, weekdays: [6], color: "#7c3aed" },
     { id: "MONTH_END", code: "ME", name: "Month-End Extended Batch", startTime: "20:00", endTime: "07:00", defaultOtHrs: 11.0, weekdays: [1,2,3,4,5,6], color: "#d97706" }
   ];
+  for (const s of defaultShifts) await setDoc(doc(db, "shifts", s.id), s, { merge: true });
 
-  for (const s of defaultShifts) {
-    await setDoc(doc(db, "shifts", s.id), s, { merge: true });
-  }
   await loadMasterData();
   showToast("Default shifts & OT rules initialized!", "success");
   renderPage(state.currentPage);
@@ -127,6 +159,7 @@ async function renderPage(page) {
       ? "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-indigo-600 text-white font-medium text-sm"
       : "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white text-sm";
   });
+  updateSidebarBadges();
 
   const main = document.getElementById("main-content");
   const titleMap = {
@@ -158,7 +191,20 @@ async function renderPage(page) {
         await loadSelectedMonthData(nextMonth);
         renderPage("calendar");
       },
-      onJumpToRoster: () => renderPage("roster")
+      onJumpToRoster: () => renderPage("roster"),
+      onLogOtForDate: (dateStr) => {
+        state.otUi = { ...(state.otUi || {}), activeTab: "earn", prefillDate: dateStr };
+        renderPage("ot");
+      }
+    });
+  }
+  if (page === "ot") {
+    return renderOtPage(main, {
+      state, showToast, getHKToday,
+      onOtChanged: async () => {
+        await refreshOtData();
+        renderPage("ot");
+      }
     });
   }
   if (page === "employees") return renderEmployees(main);
@@ -167,110 +213,177 @@ async function renderPage(page) {
 
   main.innerHTML = `
     <div class="bg-white rounded-xl border border-slate-200 p-8 text-center">
-      <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold mb-3">Coming in Phase 3 / 4</div>
+      <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold mb-3">Coming in Phase 4</div>
       <h2 class="text-lg font-bold text-slate-800">${titleMap[page]} Module</h2>
-      <p class="text-slate-500 text-sm mt-1">Roster & Calendar are live! Next up: OT Logging, Comp-Off Claims & Manager Approvals.</p>
+      <p class="text-slate-500 text-sm mt-1">Next up: Charts, Shift Fairness Analytics, 1-click Excel (.xlsx) Export, and Legacy Sep–Dec 2026 Excel Data Import.</p>
     </div>
   `;
 }
 
-// --- Dashboard (Now with Live Today's Coverage!) ---
+// --- Dashboard (Live Coverage + My OT + Pending Approvals + Team Health) ---
 function renderDashboard(container) {
   const today = getHKToday();
+  const isApprover = ["admin", "approver"].includes(state.user.role);
+  const fullDayHrs = Number(state.settings.fullDayHours || 9.0);
+  const alertHrs = Number(state.settings.highBalanceAlertHrs || 45);
+
   const todayRoster = state.rosterMap[today] || {};
   const todayPh = state.holidays[today];
   const todayOff = getUnavailableForDate(today, state.availabilityList);
 
-  const upcomingHolidays = Object.values(state.holidays)
-    .filter(h => h.date >= today)
-    .slice(0, 5);
+  const balances = computeBalances(state.employees, state.otRecords, fullDayHrs);
+  const myBal = balances.get(state.user.email) || { balance: 0, equivDays: 0, earnedPending: 0, claimedPending: 0 };
+  const pendingList = state.otRecords.filter(r => r.status === "PENDING");
+  const teamBalances = [...balances.values()]
+    .filter(b => b.active || b.balance !== 0)
+    .sort((a, b) => b.balance - a.balance);
 
-  // Upcoming 7 days shifts & remarks in current loaded month
-  const upcomingEvents = Object.values(state.rosterMap)
-    .filter(r => r.date >= today && (r.remarks || r.uatPrimary || r.prdPrimary))
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 7);
+  const upcomingHolidays = Object.values(state.holidays).filter(h => h.date >= today).slice(0, 4);
 
   container.innerHTML = `
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-      <div class="bg-white p-5 rounded-xl border border-slate-200">
-        <div class="text-xs font-semibold text-slate-500 uppercase">Today (HKT)</div>
-        <div class="text-2xl font-bold text-slate-800 mt-1">${today}</div>
-        <div class="text-xs ${todayPh ? "text-rose-600 font-semibold" : "text-emerald-600"} mt-1">
-          ${todayPh ? `🇭🇰 ${esc(todayPh.nameEn)}` : `Active Month: ${state.selectedMonth}`}
+    <!-- Top KPI Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div class="bg-white p-5 rounded-xl border border-indigo-200">
+        <div class="text-xs font-semibold text-indigo-600 uppercase">My OT Balance</div>
+        <div class="text-2xl font-bold text-slate-800 mt-1">${myBal.balance}h <span class="text-sm font-medium text-slate-500">(${myBal.equivDays}d)</span></div>
+        <div class="text-xs text-slate-500 mt-1 flex items-center justify-between">
+          <span>Pending: +${myBal.earnedPending}h / -${myBal.claimedPending}h</span>
+          <button id="dash-log-ot" class="text-indigo-600 font-semibold hover:underline">+ Log OT</button>
         </div>
       </div>
 
       <div class="bg-white p-5 rounded-xl border border-blue-200">
         <div class="text-xs font-semibold text-blue-600 uppercase">Today's UAT (16:30)</div>
-        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.uatPrimary || "Unassigned")}</div>
+        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.uatPrimary || (todayPh ? "Public Holiday" : "Unassigned"))}</div>
         <div class="text-xs text-slate-500 mt-1">Backup: <b>${esc(todayRoster.uatBackup || "—")}</b></div>
       </div>
 
-      <div class="bg-white p-5 rounded-xl border border-indigo-200">
-        <div class="text-xs font-semibold text-indigo-600 uppercase">Today's PROD (20:00)</div>
-        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.prdPrimary || "Unassigned")}</div>
+      <div class="bg-white p-5 rounded-xl border border-purple-200">
+        <div class="text-xs font-semibold text-purple-600 uppercase">Today's PROD (20:00)</div>
+        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.prdPrimary || (todayPh ? "Public Holiday" : "Unassigned"))}</div>
         <div class="text-xs text-slate-500 mt-1">Backup: <b>${esc(todayRoster.prdBackup || "—")}</b></div>
       </div>
 
       <div class="bg-white p-5 rounded-xl border border-amber-200">
-        <div class="text-xs font-semibold text-amber-700 uppercase">On Leave / Off Today</div>
-        <div class="text-xl font-bold text-slate-800 mt-1">${todayOff.length ? todayOff.map(o => esc(o.userName)).join(", ") : "None"}</div>
-        <div class="text-xs text-slate-500 mt-1">${todayRoster.officeDuty ? `Office: ${esc(todayRoster.officeDuty)}` : `${state.employees.filter(e => e.active).length} active staff`}</div>
+        <div class="text-xs font-semibold text-amber-700 uppercase">Off / Comp-Off Today (${today})</div>
+        <div class="text-lg font-bold text-slate-800 mt-1 truncate">${todayOff.length ? todayOff.map(o => esc(o.userName)).join(", ") : "All On Duty"}</div>
+        <div class="text-xs ${todayPh ? "text-rose-600 font-semibold" : "text-slate-500"} mt-1">
+          ${todayPh ? `🇭🇰 ${esc(todayPh.nameEn)}` : (todayRoster.officeDuty ? `Office: ${esc(todayRoster.officeDuty)}` : "Normal working day")}
+        </div>
       </div>
     </div>
 
+    <!-- Approver Action Center (Only visible when there are pending items) -->
+    ${isApprover && pendingList.length > 0 ? `
+      <div class="bg-amber-50/70 border border-amber-300 rounded-xl p-5 mb-6">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-bold text-amber-900 text-sm">⚡ Pending OT Approvals (${pendingList.length})</h3>
+          <button id="dash-open-ledger" class="text-xs font-semibold text-amber-900 hover:underline">View Full Ledger →</button>
+        </div>
+        <div class="space-y-2">
+          ${pendingList.slice(0, 5).map(r => `
+            <div class="bg-white rounded-lg border border-amber-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span class="font-bold text-slate-800">${esc(r.userName)}</span>
+                <span class="mx-1.5 font-mono font-bold ${r.type === "EARN" ? "text-emerald-700" : "text-rose-700"}">${r.type === "EARN" ? `+${r.hours}h` : `-${r.hours}h`}</span>
+                <span class="font-mono text-slate-500">${esc(r.date)}</span>
+                <span class="ml-1.5 text-slate-600">· ${esc(r.category || r.dayType)} ${r.reason ? `— ${esc(r.reason)}` : ""}</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button data-dash-approve="${r.id}" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Approve</button>
+                <button data-dash-reject="${r.id}" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold">Reject</button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    ` : ""}
+
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Team OT Balance Health -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
-          <h3 class="font-bold text-slate-800">Upcoming Schedule (${state.selectedMonth})</h3>
-          <button id="dash-go-roster" class="text-xs text-indigo-600 font-semibold hover:underline">Edit Roster →</button>
+          <h3 class="font-bold text-slate-800">Team OT Balance Health</h3>
+          <span class="text-[11px] text-slate-400">Alert ≥ ${alertHrs}h</span>
         </div>
-        ${upcomingEvents.length === 0
-          ? `<p class="text-sm text-slate-500">No shifts scheduled yet for ${state.selectedMonth}. Open <b>Roster</b> to plan shifts.</p>`
-          : `<div class="divide-y divide-slate-100 text-xs">
-              ${upcomingEvents.map(r => `
-                <div class="py-2.5 flex items-start justify-between gap-2">
-                  <div>
-                    <span class="font-mono font-bold text-slate-800">${r.date}</span>
-                    ${r.remarks ? `<div class="text-orange-700 mt-0.5">🛠 ${esc(r.remarks)}</div>` : ""}
-                  </div>
-                  <div class="text-right shrink-0">
-                    <div><span class="text-blue-700 font-semibold">UAT:</span> ${esc(r.uatPrimary || "—")}</div>
-                    <div><span class="text-indigo-700 font-semibold">PRD:</span> ${esc(r.prdPrimary || "—")}</div>
-                  </div>
+        <div class="space-y-3">
+          ${teamBalances.map(b => {
+            const pct = Math.min(100, Math.max(0, Math.round((b.balance / Math.max(alertHrs * 1.6, 72)) * 100)));
+            const barColor = b.balance >= alertHrs * 1.6
+              ? "bg-rose-500"
+              : b.balance >= alertHrs
+                ? "bg-amber-500"
+                : "bg-indigo-500";
+            return `
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="font-semibold text-slate-800">${esc(b.name)} <span class="text-slate-400 font-normal">(${esc(b.team || "Staff")})</span></span>
+                  <span class="font-mono font-bold ${b.balance >= alertHrs ? "text-rose-700" : "text-slate-700"}">${b.balance}h <span class="text-slate-400 font-normal">(${b.equivDays}d)</span></span>
                 </div>
-              `).join("")}
-            </div>`}
+                <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                  <div class="${barColor} h-2 rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>`;
+          }).join("") || `<p class="text-xs text-slate-400">No active staff found.</p>`}
+        </div>
       </div>
 
+      <!-- Upcoming HK Holidays -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-bold text-slate-800">Upcoming HK Public Holidays</h3>
           ${state.user.role === "admin" && state.shifts.length === 0
-            ? `<button id="btn-quick-seed" class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-medium rounded-lg hover:bg-indigo-700">Initialize Defaults</button>`
+            ? `<button id="btn-quick-seed" class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-medium rounded-lg">Initialize Defaults</button>`
             : `<button id="dash-go-cal" class="text-xs text-indigo-600 font-semibold hover:underline">Open Calendar →</button>`}
         </div>
-        ${upcomingHolidays.length === 0
-          ? `<p class="text-sm text-amber-600">No HK holidays loaded yet.</p>`
-          : `<div class="divide-y divide-slate-100">
-              ${upcomingHolidays.map(h => `
-                <div class="py-2.5 flex justify-between text-xs">
-                  <span class="font-mono font-bold text-slate-800">${h.date}</span>
-                  <span class="text-slate-600">${esc(h.nameEn)} ${h.nameTc ? `(${esc(h.nameTc)})` : ""}</span>
-                </div>
-              `).join("")}
-            </div>`}
+        <div class="divide-y divide-slate-100">
+          ${upcomingHolidays.map(h => `
+            <div class="py-2.5 flex justify-between text-xs">
+              <span class="font-mono font-bold text-slate-800">${h.date}</span>
+              <span class="text-slate-600">${esc(h.nameEn)} ${h.nameTc ? `(${esc(h.nameTc)})` : ""}</span>
+            </div>
+          `).join("") || `<p class="text-xs text-amber-600">No HK holidays loaded yet.</p>`}
+        </div>
       </div>
     </div>
   `;
 
   document.getElementById("btn-quick-seed")?.addEventListener("click", seedDefaults);
-  document.getElementById("dash-go-roster")?.addEventListener("click", () => renderPage("roster"));
   document.getElementById("dash-go-cal")?.addEventListener("click", () => renderPage("calendar"));
+  document.getElementById("dash-log-ot")?.addEventListener("click", () => {
+    state.otUi = { ...(state.otUi || {}), activeTab: "earn", prefillDate: today };
+    renderPage("ot");
+  });
+  document.getElementById("dash-open-ledger")?.addEventListener("click", () => {
+    state.otUi = { ...(state.otUi || {}), activeTab: "ledger", filterStatus: "PENDING" };
+    renderPage("ot");
+  });
+
+  container.querySelectorAll("[data-dash-approve]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const rec = state.otRecords.find(r => r.id === btn.dataset.dashApprove);
+      if (!rec) return;
+      await approveOrRejectRecord(rec, "APPROVED", state.user);
+      showToast(`Approved ${rec.userName}'s ${rec.hours}h ${rec.type}!`, "success");
+      await refreshOtData();
+      renderDashboard(container);
+    });
+  });
+
+  container.querySelectorAll("[data-dash-reject]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const rec = state.otRecords.find(r => r.id === btn.dataset.dashReject);
+      if (!rec) return;
+      const reason = prompt("Reason for rejection (optional):") ?? "";
+      await approveOrRejectRecord(rec, "REJECTED", state.user, reason.trim());
+      showToast(`Rejected ${rec.userName}'s entry.`, "info");
+      await refreshOtData();
+      renderDashboard(container);
+    });
+  });
 }
 
-// --- Employees, Shifts, Settings (Phase 1) ---
+// --- Employees, Shifts, Settings ---
 function renderEmployees(container) {
   const isAdmin = state.user.role === "admin";
   container.innerHTML = `
@@ -488,12 +601,11 @@ function renderSettings(container) {
   });
 }
 
-// --- Wire Up Auth & Navigation ---
+// --- Auth & Navigation ---
 document.getElementById("btn-google-login").addEventListener("click", async () => {
   document.getElementById("login-error").classList.add("hidden");
-  try {
-    await loginWithGoogle();
-  } catch (err) {
+  try { await loginWithGoogle(); }
+  catch (err) {
     const el = document.getElementById("login-error");
     el.textContent = err.message;
     el.classList.remove("hidden");
@@ -503,10 +615,8 @@ document.getElementById("btn-google-login").addEventListener("click", async () =
 document.getElementById("email-login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   document.getElementById("login-error").classList.add("hidden");
-  const email = document.getElementById("login-email").value;
-  const pwd = document.getElementById("login-password").value;
   try {
-    await loginWithEmail(email, pwd);
+    await loginWithEmail(document.getElementById("login-email").value, document.getElementById("login-password").value);
   } catch (err) {
     const el = document.getElementById("login-error");
     el.textContent = "Invalid email or password.";
@@ -515,7 +625,6 @@ document.getElementById("email-login-form").addEventListener("submit", async (e)
 });
 
 document.getElementById("btn-logout").addEventListener("click", logoutUser);
-
 document.querySelectorAll("[data-nav]").forEach(btn => {
   btn.addEventListener("click", () => renderPage(btn.dataset.nav));
 });
@@ -526,7 +635,7 @@ watchAuthState(
     document.getElementById("login-screen").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
     document.getElementById("user-badge").textContent = `${userProfile.name} (${userProfile.role})`;
-    await Promise.all([loadHKHolidays(), loadMasterData(), loadSelectedMonthData()]);
+    await Promise.all([loadHKHolidays(), loadMasterData(), loadSelectedMonthData(), refreshOtData()]);
     renderPage("dashboard");
   },
   (reason) => {
