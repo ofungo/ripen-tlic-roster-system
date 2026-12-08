@@ -181,16 +181,15 @@ export function renderOtPage(container, ctx) {
   const todayStr = getHKToday();
   const activeStaff = state.employees.filter(e => e.active);
 
-  if (!state.otUi) {
-    state.otUi = {
-      activeTab: "earn",
-      prefillDate: todayStr,
-      filterStatus: "ALL",
-      filterType: "ALL",
-      filterStaff: "ALL",
-      filterMonth: ""
-    };
-  }
+  state.otUi = {
+    activeTab: "earn",
+    prefillDate: todayStr,
+    filterStatus: "ALL",
+    filterType: "ALL",
+    filterStaff: "ALL",
+    filterMonth: "",
+    ...(state.otUi || {})
+  };
 
   const ui = state.otUi;
   const balances = computeBalances(state.employees, state.otRecords, fullDayHrs);
