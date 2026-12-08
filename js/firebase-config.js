@@ -3,12 +3,12 @@ import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-aut
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 export const firebaseConfig = {
-  apiKey: "PASTE_YOUR_API_KEY",
-  authDomain: "PASTE_YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_YOUR_PROJECT_ID",
-  storageBucket: "PASTE_YOUR_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "PASTE_YOUR_SENDER_ID",
-  appId: "PASTE_YOUR_APP_ID"
+  apiKey: "AIzaSyDWQRMJKHegoZgmnn1kgKxcqZUlIVsTTOM",
+  authDomain: "ripen-tlic-roster-system.firebaseapp.com",
+  projectId: "ripen-tlic-roster-system",
+  storageBucket: "ripen-tlic-roster-system.firebasestorage.app",
+  messagingSenderId: "710215080712",
+  appId: "1:710215080712:web:1ba3f2af46bda485526abd"
 };
 
 export const app = initializeApp(firebaseConfig);
