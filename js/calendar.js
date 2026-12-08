@@ -1,14 +1,13 @@
 import { esc, getMonthDates, shiftMonth, getUnavailableForDate, detectConflicts } from "./roster.js";
 
 export function renderCalendarPage(container, ctx) {
-  const { state, getHKToday, onMonthChange, onJumpToRoster } = ctx;
+  const { state, getHKToday, onMonthChange, onJumpToRoster, onLogOtForDate } = ctx;
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const dates = getMonthDates(yearMonth);
-  const firstDow = dates[0].dow; // 0 = Sun
+  const firstDow = dates[0].dow;
   const myName = state.user.name;
 
-  // Persist filter preferences in state
   if (!state.calFilters) {
     state.calFilters = { myOnly: false, showUat: true, showPrd: true, showLeave: true, showRemarks: true };
   }
@@ -17,7 +16,15 @@ export function renderCalendarPage(container, ctx) {
   const [y, m] = yearMonth.split("-").map(Number);
   const monthLabel = new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
 
-  // Build calendar cells (leading blanks + days of month)
+  // Index approved/pending Earned OT by date for quick calendar visibility
+  const otByDate = new Map();
+  for (const r of (state.otRecords || [])) {
+    if (r.month === yearMonth && r.type === "EARN" && r.status !== "REJECTED") {
+      if (!otByDate.has(r.date)) otByDate.set(r.date, []);
+      otByDate.get(r.date).push(r);
+    }
+  }
+
   const cells = [];
   for (let i = 0; i < firstDow; i++) {
     cells.push(`<div class="bg-slate-50/70 border-b border-r border-slate-200 min-h-[115px]"></div>`);
@@ -29,13 +36,15 @@ export function renderCalendarPage(container, ctx) {
     const special = state.settings.customSpecialDays?.[dateStr];
     const unavail = getUnavailableForDate(dateStr, state.availabilityList);
     const warnings = detectConflicts(dateStr, row, state.availabilityList, ph);
+    const dayOt = otByDate.get(dateStr) || [];
 
     const isToday = dateStr === todayStr;
     const isWeekend = dow === 0 || dow === 6;
 
     const involvesMe = [row.uatPrimary, row.uatBackup, row.prdPrimary, row.prdBackup].includes(myName)
       || (row.officeDuty || "").includes(myName)
-      || unavail.some(u => u.userName === myName);
+      || unavail.some(u => u.userName === myName)
+      || dayOt.some(o => o.userName === myName);
 
     const dimmed = f.myOnly && !involvesMe && !ph;
 
@@ -44,7 +53,6 @@ export function renderCalendarPage(container, ctx) {
     else if (isWeekend) bg = "bg-slate-50/80";
 
     const pills = [];
-
     if (ph) {
       pills.push(`<div class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-semibold truncate" title="${esc(ph.nameEn)}">🇭🇰 ${esc(ph.nameEn)}</div>`);
     }
@@ -65,14 +73,22 @@ export function renderCalendarPage(container, ctx) {
     }
     if (f.showLeave && unavail.length) {
       for (const u of unavail) {
-        pills.push(`<div class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] truncate">
-          Off: ${esc(u.userName)} (${esc(u.type)})
+        const style = u.isOtClaim
+          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+          : "bg-amber-50 border-amber-200 text-amber-800";
+        pills.push(`<div class="px-1.5 py-0.5 rounded border ${style} text-[10px] truncate">
+          ${u.isOtClaim ? "OT Off:" : "Off:"} ${esc(u.userName)} ${u.isOtClaim && u.note ? `(${esc(u.note)})` : ""}
         </div>`);
       }
     }
     if (f.showRemarks && row.remarks) {
       pills.push(`<div class="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-orange-800 text-[10px] truncate" title="${esc(row.remarks)}">
         🛠 ${esc(row.remarks)}
+      </div>`);
+    }
+    if (f.showRemarks && dayOt.length) {
+      pills.push(`<div class="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-800 text-[10px] truncate">
+        ⏱ OT: ${dayOt.map(o => `${esc(o.userName)} ${o.hours}h`).join(", ")}
       </div>`);
     }
 
@@ -88,7 +104,6 @@ export function renderCalendarPage(container, ctx) {
   }
 
   container.innerHTML = `
-    <!-- Calendar Controls -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2">
         <button id="cal-prev" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">◀</button>
@@ -108,15 +123,14 @@ export function renderCalendarPage(container, ctx) {
           <input type="checkbox" data-cal-filter="showPrd" ${f.showPrd ? "checked" : ""} class="rounded" /> PROD
         </label>
         <label class="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-          <input type="checkbox" data-cal-filter="showLeave" ${f.showLeave ? "checked" : ""} class="rounded" /> Leave
+          <input type="checkbox" data-cal-filter="showLeave" ${f.showLeave ? "checked" : ""} class="rounded" /> Leave / Comp-Off
         </label>
         <label class="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
-          <input type="checkbox" data-cal-filter="showRemarks" ${f.showRemarks ? "checked" : ""} class="rounded" /> Maintenance / Notes
+          <input type="checkbox" data-cal-filter="showRemarks" ${f.showRemarks ? "checked" : ""} class="rounded" /> OT & Notes
         </label>
       </div>
     </div>
 
-    <!-- Calendar Grid -->
     <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
       <div class="min-w-[760px]">
         <div class="grid grid-cols-7 bg-slate-50 border-b border-slate-200 text-center text-xs font-bold text-slate-600">
@@ -143,19 +157,18 @@ export function renderCalendarPage(container, ctx) {
         </div>
         <div id="cal-modal-body" class="space-y-3 text-sm"></div>
         <div class="flex justify-end gap-2 mt-5">
-          <button id="cal-modal-edit" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700">Open in Roster</button>
-          <button id="cal-modal-ok" class="px-4 py-2 rounded-lg border text-slate-600 text-xs">Close</button>
+          <button id="cal-modal-logot" class="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">+ Log OT</button>
+          <button id="cal-modal-edit" class="px-3.5 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700">Open Roster</button>
+          <button id="cal-modal-ok" class="px-3.5 py-2 rounded-lg border text-slate-600 text-xs">Close</button>
         </div>
       </div>
     </div>
   `;
 
-  // Wire Month Navigation
   document.getElementById("cal-prev").addEventListener("click", () => onMonthChange(shiftMonth(yearMonth, -1)));
   document.getElementById("cal-next").addEventListener("click", () => onMonthChange(shiftMonth(yearMonth, 1)));
   document.getElementById("cal-today").addEventListener("click", () => onMonthChange(todayStr.slice(0, 7)));
 
-  // Wire Filters
   container.querySelectorAll("[data-cal-filter]").forEach(cb => {
     cb.addEventListener("change", () => {
       state.calFilters[cb.dataset.calFilter] = cb.checked;
@@ -163,24 +176,24 @@ export function renderCalendarPage(container, ctx) {
     });
   });
 
-  // Wire Day Click -> Modal
+  let selectedModalDate = todayStr;
   const modal = document.getElementById("cal-day-modal");
   const closeModal = () => modal.classList.add("hidden");
   document.getElementById("cal-modal-close").addEventListener("click", closeModal);
   document.getElementById("cal-modal-ok").addEventListener("click", closeModal);
-  document.getElementById("cal-modal-edit").addEventListener("click", () => {
-    closeModal();
-    onJumpToRoster();
-  });
+  document.getElementById("cal-modal-edit").addEventListener("click", () => { closeModal(); onJumpToRoster(); });
+  document.getElementById("cal-modal-logot").addEventListener("click", () => { closeModal(); onLogOtForDate?.(selectedModalDate); });
 
   container.querySelectorAll("[data-cal-day]").forEach(el => {
     el.addEventListener("click", () => {
       const dateStr = el.dataset.calDay;
+      selectedModalDate = dateStr;
       const row = state.rosterMap[dateStr] || {};
       const ph = state.holidays[dateStr];
       const special = state.settings.customSpecialDays?.[dateStr];
       const unavail = getUnavailableForDate(dateStr, state.availabilityList);
       const warnings = detectConflicts(dateStr, row, state.availabilityList, ph);
+      const dayOt = otByDate.get(dateStr) || [];
 
       document.getElementById("cal-modal-title").textContent = dateStr;
       document.getElementById("cal-modal-body").innerHTML = `
@@ -201,10 +214,15 @@ export function renderCalendarPage(container, ctx) {
         </div>
         ${row.officeDuty ? `<div class="text-xs"><span class="text-slate-500">On Duty in Office:</span> <b>${esc(row.officeDuty)}</b></div>` : ""}
         ${row.remarks ? `<div class="text-xs"><span class="text-slate-500">Remarks / CHG:</span> <span class="text-slate-800">${esc(row.remarks)}</span></div>` : ""}
+        ${dayOt.length ? `
+          <div class="text-xs">
+            <div class="text-slate-500 mb-1">Logged OT on this date:</div>
+            ${dayOt.map(o => `<div class="text-purple-800">• <b>${esc(o.userName)}</b>: +${o.hours}h (${esc(o.category)} · ${o.status}) ${o.reason ? `— ${esc(o.reason)}` : ""}</div>`).join("")}
+          </div>` : ""}
         ${unavail.length ? `
           <div class="text-xs">
-            <div class="text-slate-500 mb-1">Leave / Unavailable:</div>
-            ${unavail.map(u => `<div class="text-amber-800">• <b>${esc(u.userName)}</b> — ${esc(u.type)} ${u.note ? `(${esc(u.note)})` : ""}</div>`).join("")}
+            <div class="text-slate-500 mb-1">Leave / Approved Comp-Off:</div>
+            ${unavail.map(u => `<div class="${u.isOtClaim ? "text-emerald-800" : "text-amber-800"}">• <b>${esc(u.userName)}</b> — ${esc(u.type)} ${u.note ? `(${esc(u.note)})` : ""}</div>`).join("")}
           </div>` : ""}
       `;
       modal.classList.remove("hidden");
