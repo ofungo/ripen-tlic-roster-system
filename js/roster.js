@@ -206,10 +206,12 @@ export function renderRosterPage(container, ctx) {
         ? `<p class="text-xs text-slate-400">No leave or unavailable notices recorded for this month.</p>`
         : `<div class="flex flex-wrap gap-2">
             ${state.availabilityList.map(a => {
-              const canDel = canEdit || a.userEmail === state.user.email;
-              const badgeColor = a.type === "Annual Leave"
-                ? "bg-amber-50 border-amber-200 text-amber-800"
-                : "bg-rose-50 border-rose-200 text-rose-800";
+              const canDel = !a.isOtClaim && (canEdit || a.userEmail === state.user.email);
+              const badgeColor = a.isOtClaim
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : a.type === "Annual Leave"
+                  ? "bg-amber-50 border-amber-200 text-amber-800"
+                  : "bg-rose-50 border-rose-200 text-rose-800";
               return `
                 <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs ${badgeColor}">
                   <span class="font-semibold">${esc(a.userName)}</span>
