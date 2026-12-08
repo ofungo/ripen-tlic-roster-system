@@ -1,0 +1,79 @@
+name: Update HK Public Holidays
+
+on:
+  schedule:
+    - cron: '0 2 1 * *'   # Runs on the 1st of every month at 02:00 UTC (10:00 HKT)
+  workflow_dispatch:      # Allows manual 1-click run in GitHub Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-holidays:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch and parse 1823 HK Public Holidays (EN & TC)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            async function fetchJson(url) {
+              const res = await fetch(url);
+              if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+              const text = (await res.text()).replace(/^\uFEFF/, ""); // Strip UTF-8 BOM
+              return JSON.parse(text);
+            }
+
+            (async () => {
+              const [enData, tcData] = await Promise.all([
+                fetchJson("https://www.1823.gov.hk/common/ical/en.json"),
+                fetchJson("https://www.1823.gov.hk/common/ical/tc.json")
+              ]);
+
+              const map = {};
+              const formatDate = (raw) => `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}`;
+
+              for (const ev of (enData.vcalendar?.[0]?.vevent || [])) {
+                const raw = Array.isArray(ev.dtstart) ? ev.dtstart[0] : ev.dtstart;
+                if (!raw) continue;
+                const key = formatDate(String(raw));
+                map[key] = { date: key, nameEn: ev.summary || "", nameTc: "" };
+              }
+
+              for (const ev of (tcData.vcalendar?.[0]?.vevent || [])) {
+                const raw = Array.isArray(ev.dtstart) ? ev.dtstart[0] : ev.dtstart;
+                if (!raw) continue;
+                const key = formatDate(String(raw));
+                if (!map[key]) map[key] = { date: key, nameEn: "", nameTc: "" };
+                map[key].nameTc = ev.summary || "";
+              }
+
+              const sorted = Object.keys(map).sort().reduce((acc, k) => {
+                acc[k] = map[k];
+                return acc;
+              }, {});
+
+              fs.mkdirSync("data", { recursive: true });
+              fs.writeFileSync(
+                path.join("data", "hk-holidays.json"),
+                JSON.stringify({
+                  source: "1823.gov.hk",
+                  updatedAt: new Date().toISOString(),
+                  holidays: sorted
+                }, null, 2)
+              );
+              console.log(`Saved ${Object.keys(sorted).length} HK holidays.`);
+            })();
+          '
+
+      - name: Commit updated holidays JSON
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/hk-holidays.json
+          git diff --staged --quiet || git commit -m "chore: update HK public holidays from 1823"
+          git push
