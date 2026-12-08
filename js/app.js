@@ -6,15 +6,27 @@ import {
   loginWithGoogle, loginWithEmail, logoutUser,
   watchAuthState, adminCreateAuthAccount
 } from "./auth.js";
+import {
+  esc, loadMonthRosterAndAvailability, renderRosterPage, getUnavailableForDate
+} from "./roster.js";
+import { renderCalendarPage } from "./calendar.js";
+
+// --- Helpers ---
+function getHKToday() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
+}
 
 // --- Global App State ---
 const state = {
   user: null,
   currentPage: "dashboard",
+  selectedMonth: getHKToday().slice(0, 7), // Auto-locked to current HKT month
   employees: [],
   shifts: [],
   holidays: {},
   holidayMeta: null,
+  rosterMap: {},
+  availabilityList: [],
   settings: {
     officeStart: "09:00",
     officeEnd: "18:00",
@@ -24,11 +36,6 @@ const state = {
     customSpecialDays: {}
   }
 };
-
-// --- Helpers ---
-function getHKToday() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
-}
 
 function showToast(msg, type = "info") {
   const el = document.getElementById("toast");
@@ -74,7 +81,14 @@ async function loadMasterData() {
   }
 }
 
-// --- Seed Default Rules & Shifts (1-Click for Admin) ---
+async function loadSelectedMonthData(yearMonth = state.selectedMonth) {
+  state.selectedMonth = yearMonth;
+  const { rosterMap, availabilityList } = await loadMonthRosterAndAvailability(yearMonth);
+  state.rosterMap = rosterMap;
+  state.availabilityList = availabilityList;
+}
+
+// --- Seed Default Rules & Shifts ---
 async function seedDefaults() {
   if (state.user.role !== "admin") return;
   await setDoc(doc(db, "settings", "global"), {
@@ -104,8 +118,8 @@ async function seedDefaults() {
   renderPage(state.currentPage);
 }
 
-// --- Page Renderers ---
-function renderPage(page) {
+// --- Page Router ---
+async function renderPage(page) {
   state.currentPage = page;
   document.querySelectorAll("[data-nav]").forEach(btn => {
     const active = btn.dataset.nav === page;
@@ -127,75 +141,136 @@ function renderPage(page) {
   };
   document.getElementById("page-title").textContent = titleMap[page] || "Dashboard";
 
+  if (page === "dashboard") return renderDashboard(main);
+  if (page === "roster") {
+    return renderRosterPage(main, {
+      state, showToast, getHKToday,
+      onDataChanged: async (nextMonth) => {
+        await loadSelectedMonthData(nextMonth);
+        renderPage("roster");
+      }
+    });
+  }
+  if (page === "calendar") {
+    return renderCalendarPage(main, {
+      state, getHKToday,
+      onMonthChange: async (nextMonth) => {
+        await loadSelectedMonthData(nextMonth);
+        renderPage("calendar");
+      },
+      onJumpToRoster: () => renderPage("roster")
+    });
+  }
   if (page === "employees") return renderEmployees(main);
   if (page === "shifts") return renderShifts(main);
   if (page === "settings") return renderSettings(main);
-  if (page === "dashboard") return renderDashboardPlaceholder(main);
 
   main.innerHTML = `
     <div class="bg-white rounded-xl border border-slate-200 p-8 text-center">
-      <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold mb-3">Coming in Next Phase</div>
+      <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold mb-3">Coming in Phase 3 / 4</div>
       <h2 class="text-lg font-bold text-slate-800">${titleMap[page]} Module</h2>
-      <p class="text-slate-500 text-sm mt-1">Phase 1 foundation is live. Once you verify Login, Employees, Shifts, Settings & HK Holidays, we will build this module next.</p>
+      <p class="text-slate-500 text-sm mt-1">Roster & Calendar are live! Next up: OT Logging, Comp-Off Claims & Manager Approvals.</p>
     </div>
   `;
 }
 
-function renderDashboardPlaceholder(container) {
+// --- Dashboard (Now with Live Today's Coverage!) ---
+function renderDashboard(container) {
   const today = getHKToday();
-  const currentMonth = today.slice(0, 7);
+  const todayRoster = state.rosterMap[today] || {};
+  const todayPh = state.holidays[today];
+  const todayOff = getUnavailableForDate(today, state.availabilityList);
+
   const upcomingHolidays = Object.values(state.holidays)
     .filter(h => h.date >= today)
     .slice(0, 5);
+
+  // Upcoming 7 days shifts & remarks in current loaded month
+  const upcomingEvents = Object.values(state.rosterMap)
+    .filter(r => r.date >= today && (r.remarks || r.uatPrimary || r.prdPrimary))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 7);
 
   container.innerHTML = `
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
       <div class="bg-white p-5 rounded-xl border border-slate-200">
         <div class="text-xs font-semibold text-slate-500 uppercase">Today (HKT)</div>
         <div class="text-2xl font-bold text-slate-800 mt-1">${today}</div>
-        <div class="text-xs text-emerald-600 mt-1">Auto-locked to ${currentMonth}</div>
+        <div class="text-xs ${todayPh ? "text-rose-600 font-semibold" : "text-emerald-600"} mt-1">
+          ${todayPh ? `🇭🇰 ${esc(todayPh.nameEn)}` : `Active Month: ${state.selectedMonth}`}
+        </div>
       </div>
-      <div class="bg-white p-5 rounded-xl border border-slate-200">
-        <div class="text-xs font-semibold text-slate-500 uppercase">Active Team Members</div>
-        <div class="text-2xl font-bold text-slate-800 mt-1">${state.employees.filter(e => e.active).length}</div>
-        <div class="text-xs text-slate-500 mt-1">${state.employees.length} total registered</div>
+
+      <div class="bg-white p-5 rounded-xl border border-blue-200">
+        <div class="text-xs font-semibold text-blue-600 uppercase">Today's UAT (16:30)</div>
+        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.uatPrimary || "Unassigned")}</div>
+        <div class="text-xs text-slate-500 mt-1">Backup: <b>${esc(todayRoster.uatBackup || "—")}</b></div>
       </div>
-      <div class="bg-white p-5 rounded-xl border border-slate-200">
-        <div class="text-xs font-semibold text-slate-500 uppercase">Shift Templates</div>
-        <div class="text-2xl font-bold text-slate-800 mt-1">${state.shifts.length}</div>
-        <div class="text-xs text-slate-500 mt-1">Full Day: ${state.settings.fullDayHours}h | Half: ${state.settings.halfDayHours}h</div>
+
+      <div class="bg-white p-5 rounded-xl border border-indigo-200">
+        <div class="text-xs font-semibold text-indigo-600 uppercase">Today's PROD (20:00)</div>
+        <div class="text-xl font-bold text-slate-800 mt-1">${esc(todayRoster.prdPrimary || "Unassigned")}</div>
+        <div class="text-xs text-slate-500 mt-1">Backup: <b>${esc(todayRoster.prdBackup || "—")}</b></div>
       </div>
-      <div class="bg-white p-5 rounded-xl border border-slate-200">
-        <div class="text-xs font-semibold text-slate-500 uppercase">HK Public Holidays</div>
-        <div class="text-2xl font-bold text-slate-800 mt-1">${state.holidayMeta?.count || 0}</div>
-        <div class="text-xs text-slate-500 mt-1">Source: ${state.holidayMeta?.source || "-"}</div>
+
+      <div class="bg-white p-5 rounded-xl border border-amber-200">
+        <div class="text-xs font-semibold text-amber-700 uppercase">On Leave / Off Today</div>
+        <div class="text-xl font-bold text-slate-800 mt-1">${todayOff.length ? todayOff.map(o => esc(o.userName)).join(", ") : "None"}</div>
+        <div class="text-xs text-slate-500 mt-1">${todayRoster.officeDuty ? `Office: ${esc(todayRoster.officeDuty)}` : `${state.employees.filter(e => e.active).length} active staff`}</div>
       </div>
     </div>
 
-    <div class="bg-white rounded-xl border border-slate-200 p-5">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="font-bold text-slate-800">Upcoming Hong Kong Public Holidays</h3>
-        ${state.user.role === "admin" && state.shifts.length === 0
-          ? `<button id="btn-quick-seed" class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-medium rounded-lg hover:bg-indigo-700">Initialize Default Shifts & Rules</button>`
-          : ""}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-white rounded-xl border border-slate-200 p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-bold text-slate-800">Upcoming Schedule (${state.selectedMonth})</h3>
+          <button id="dash-go-roster" class="text-xs text-indigo-600 font-semibold hover:underline">Edit Roster →</button>
+        </div>
+        ${upcomingEvents.length === 0
+          ? `<p class="text-sm text-slate-500">No shifts scheduled yet for ${state.selectedMonth}. Open <b>Roster</b> to plan shifts.</p>`
+          : `<div class="divide-y divide-slate-100 text-xs">
+              ${upcomingEvents.map(r => `
+                <div class="py-2.5 flex items-start justify-between gap-2">
+                  <div>
+                    <span class="font-mono font-bold text-slate-800">${r.date}</span>
+                    ${r.remarks ? `<div class="text-orange-700 mt-0.5">🛠 ${esc(r.remarks)}</div>` : ""}
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div><span class="text-blue-700 font-semibold">UAT:</span> ${esc(r.uatPrimary || "—")}</div>
+                    <div><span class="text-indigo-700 font-semibold">PRD:</span> ${esc(r.prdPrimary || "—")}</div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>`}
       </div>
-      ${upcomingHolidays.length === 0
-        ? `<p class="text-sm text-amber-600">No HK holidays loaded yet. Run the <b>Update HK Public Holidays</b> GitHub Action in your repository.</p>`
-        : `<div class="divide-y divide-slate-100">
-            ${upcomingHolidays.map(h => `
-              <div class="py-2.5 flex justify-between text-sm">
-                <span class="font-medium text-slate-800">${h.date}</span>
-                <span class="text-slate-600">${h.nameEn} ${h.nameTc ? `(${h.nameTc})` : ""}</span>
-              </div>
-            `).join("")}
-          </div>`
-      }
+
+      <div class="bg-white rounded-xl border border-slate-200 p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-bold text-slate-800">Upcoming HK Public Holidays</h3>
+          ${state.user.role === "admin" && state.shifts.length === 0
+            ? `<button id="btn-quick-seed" class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-medium rounded-lg hover:bg-indigo-700">Initialize Defaults</button>`
+            : `<button id="dash-go-cal" class="text-xs text-indigo-600 font-semibold hover:underline">Open Calendar →</button>`}
+        </div>
+        ${upcomingHolidays.length === 0
+          ? `<p class="text-sm text-amber-600">No HK holidays loaded yet.</p>`
+          : `<div class="divide-y divide-slate-100">
+              ${upcomingHolidays.map(h => `
+                <div class="py-2.5 flex justify-between text-xs">
+                  <span class="font-mono font-bold text-slate-800">${h.date}</span>
+                  <span class="text-slate-600">${esc(h.nameEn)} ${h.nameTc ? `(${esc(h.nameTc)})` : ""}</span>
+                </div>
+              `).join("")}
+            </div>`}
+      </div>
     </div>
   `;
 
   document.getElementById("btn-quick-seed")?.addEventListener("click", seedDefaults);
+  document.getElementById("dash-go-roster")?.addEventListener("click", () => renderPage("roster"));
+  document.getElementById("dash-go-cal")?.addEventListener("click", () => renderPage("calendar"));
 }
 
+// --- Employees, Shifts, Settings (Phase 1) ---
 function renderEmployees(container) {
   const isAdmin = state.user.role === "admin";
   container.innerHTML = `
@@ -226,7 +301,7 @@ function renderEmployees(container) {
       </form>
     </div>` : ""}
 
-    <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-sm text-left">
         <thead class="bg-slate-50 text-slate-600 border-b">
           <tr>
@@ -241,10 +316,10 @@ function renderEmployees(container) {
         <tbody class="divide-y divide-slate-100">
           ${state.employees.map(e => `
             <tr>
-              <td class="px-4 py-3 font-medium text-slate-800">${e.name}</td>
-              <td class="px-4 py-3 text-slate-600">${e.email}</td>
-              <td class="px-4 py-3">${e.team || "-"}</td>
-              <td class="px-4 py-3 uppercase text-xs font-semibold">${e.role}</td>
+              <td class="px-4 py-3 font-medium text-slate-800">${esc(e.name)}</td>
+              <td class="px-4 py-3 text-slate-600">${esc(e.email)}</td>
+              <td class="px-4 py-3">${esc(e.team || "-")}</td>
+              <td class="px-4 py-3 uppercase text-xs font-semibold">${esc(e.role)}</td>
               <td class="px-4 py-3">${e.openingBalanceHrs ?? 0}h</td>
               <td class="px-4 py-3">
                 <span class="px-2 py-0.5 rounded-full text-xs font-medium ${e.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}">
@@ -319,11 +394,11 @@ function renderShifts(container) {
           <div class="flex items-center gap-3">
             <span class="w-3 h-10 rounded-full" style="background:${s.color || "#2563eb"}"></span>
             <div>
-              <div class="font-bold text-slate-800">${s.name} <span class="text-xs font-mono bg-slate-100 px-1.5 py-0.5 rounded">${s.code}</span></div>
-              <div class="text-xs text-slate-500 mt-0.5">${s.startTime} – ${s.endTime} · Default OT: <b>${s.defaultOtHrs} hrs</b></div>
+              <div class="font-bold text-slate-800">${esc(s.name)} <span class="text-xs font-mono bg-slate-100 px-1.5 py-0.5 rounded">${esc(s.code)}</span></div>
+              <div class="text-xs text-slate-500 mt-0.5">${esc(s.startTime)} – ${esc(s.endTime)} · Default OT: <b>${s.defaultOtHrs} hrs</b></div>
             </div>
           </div>
-          ${isAdmin ? `<button data-del-shift="${s.id}" class="text-xs text-rose-600 hover:underline">Delete</button>` : ""}
+          ${isAdmin ? `<button data-del-shift="${esc(s.id)}" class="text-xs text-rose-600 hover:underline">Delete</button>` : ""}
         </div>
       `).join("") || `<p class="text-sm text-slate-500">No shift templates yet. Click "Load TWS Defaults" above.</p>`}
     </div>
@@ -392,7 +467,7 @@ function renderSettings(container) {
       <hr class="my-6" />
       <div class="text-sm text-slate-600">
         <div class="font-bold text-slate-800 mb-1">HK Public Holiday Sync Status</div>
-        <p>Source: <b>${state.holidayMeta?.source || "-"}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${state.holidayMeta?.updatedAt || "-"}</p>
+        <p>Source: <b>${esc(state.holidayMeta?.source || "-")}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${esc(state.holidayMeta?.updatedAt || "-")}</p>
       </div>
     </div>
   `;
@@ -451,7 +526,7 @@ watchAuthState(
     document.getElementById("login-screen").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
     document.getElementById("user-badge").textContent = `${userProfile.name} (${userProfile.role})`;
-    await Promise.all([loadHKHolidays(), loadMasterData()]);
+    await Promise.all([loadHKHolidays(), loadMasterData(), loadSelectedMonthData()]);
     renderPage("dashboard");
   },
   (reason) => {
