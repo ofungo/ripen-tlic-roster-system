@@ -13,6 +13,8 @@ import { renderCalendarPage } from "./calendar.js";
 import {
   loadAllOtRecords, computeBalances, approveOrRejectRecord, renderOtPage
 } from "./ot.js";
+import { renderReportsPage } from "./reports.js";
+import { renderMigrationAndAuditSection } from "./migration.js";
 
 function getHKToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
@@ -210,17 +212,12 @@ async function renderPage(page) {
   if (page === "employees") return renderEmployees(main);
   if (page === "shifts") return renderShifts(main);
   if (page === "settings") return renderSettings(main);
-
-  main.innerHTML = `
-    <div class="bg-white rounded-xl border border-slate-200 p-8 text-center">
-      <div class="inline-flex items-center px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold mb-3">Coming in Phase 4</div>
-      <h2 class="text-lg font-bold text-slate-800">${titleMap[page]} Module</h2>
-      <p class="text-slate-500 text-sm mt-1">Next up: Charts, Shift Fairness Analytics, 1-click Excel (.xlsx) Export, and Legacy Sep–Dec 2026 Excel Data Import.</p>
-    </div>
-  `;
+  if (page === "reports") {
+    return renderReportsPage(main, { state, showToast, getHKToday });
+  }
 }
 
-// --- Dashboard (Live Coverage + My OT + Pending Approvals + Team Health) ---
+// --- Dashboard ---
 function renderDashboard(container) {
   const today = getHKToday();
   const isApprover = ["admin", "approver"].includes(state.user.role);
@@ -241,7 +238,6 @@ function renderDashboard(container) {
   const upcomingHolidays = Object.values(state.holidays).filter(h => h.date >= today).slice(0, 4);
 
   container.innerHTML = `
-    <!-- Top KPI Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       <div class="bg-white p-5 rounded-xl border border-indigo-200">
         <div class="text-xs font-semibold text-indigo-600 uppercase">My OT Balance</div>
@@ -273,7 +269,6 @@ function renderDashboard(container) {
       </div>
     </div>
 
-    <!-- Approver Action Center (Only visible when there are pending items) -->
     ${isApprover && pendingList.length > 0 ? `
       <div class="bg-amber-50/70 border border-amber-300 rounded-xl p-5 mb-6">
         <div class="flex items-center justify-between mb-3">
@@ -300,7 +295,6 @@ function renderDashboard(container) {
     ` : ""}
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Team OT Balance Health -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-bold text-slate-800">Team OT Balance Health</h3>
@@ -328,7 +322,6 @@ function renderDashboard(container) {
         </div>
       </div>
 
-      <!-- Upcoming HK Holidays -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-bold text-slate-800">Upcoming HK Public Holidays</h3>
@@ -383,7 +376,7 @@ function renderDashboard(container) {
   });
 }
 
-// --- Employees, Shifts, Settings ---
+// --- Employees ---
 function renderEmployees(container) {
   const isAdmin = state.user.role === "admin";
   container.innerHTML = `
@@ -481,6 +474,7 @@ function renderEmployees(container) {
   });
 }
 
+// --- Shifts ---
 function renderShifts(container) {
   const isAdmin = state.user.role === "admin";
   container.innerHTML = `
@@ -545,6 +539,7 @@ function renderShifts(container) {
   });
 }
 
+// --- Settings + Legacy Excel Migration + Audit Log ---
 function renderSettings(container) {
   const isAdmin = state.user.role === "admin";
   const s = state.settings;
@@ -583,6 +578,9 @@ function renderSettings(container) {
         <p>Source: <b>${esc(state.holidayMeta?.source || "-")}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${esc(state.holidayMeta?.updatedAt || "-")}</p>
       </div>
     </div>
+
+    <!-- Phase 4 Mount Point: Legacy Excel Migration + Audit Log -->
+    <div id="settings-extra"></div>
   `;
 
   document.getElementById("settings-form")?.addEventListener("submit", async (e) => {
@@ -598,6 +596,15 @@ function renderSettings(container) {
     }, { merge: true });
     await loadMasterData();
     showToast("Settings saved!", "success");
+  });
+
+  renderMigrationAndAuditSection(document.getElementById("settings-extra"), {
+    state,
+    showToast,
+    onMigrationComplete: async () => {
+      await Promise.all([loadMasterData(), loadSelectedMonthData(), refreshOtData()]);
+      renderPage("reports");
+    }
   });
 }
 
