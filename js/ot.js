@@ -3,6 +3,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
 import { esc } from "./roster.js";
+import { buildOtClaimEvent } from "./gcal.js";
 
 export const OT_CATEGORIES = [
   "TWS Batch",
@@ -42,11 +43,6 @@ function overlapMinutes(aStart, aEnd, bStart, bEnd) {
   return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
 }
 
-/**
- * Calculates non-office hours for a given date & time range.
- * Handles cross-midnight shifts (e.g. 20:00 -> 07:30) and automatically
- * subtracts office-hour overlap (default 09:00-18:00) only on Mon-Fri non-PH days.
- */
 export function calculateNonOfficeHours(dateStr, startTime, endTime, settings, holidays) {
   const s = parseMinutes(startTime);
   let e = parseMinutes(endTime);
@@ -62,11 +58,9 @@ export function calculateNonOfficeHours(dateStr, startTime, endTime, settings, h
   const offEnd = parseMinutes(settings.officeEnd || "18:00");
 
   let officeOverlap = 0;
-  // Day 1 overlap
   if (isRegularWorkday(dateStr, holidays)) {
     officeOverlap += overlapMinutes(s, e, offStart, offEnd);
   }
-  // Day 2 overlap (if overnight shift spills into next morning's office hours)
   if (crossesMidnight) {
     const nextDate = addOneDay(dateStr);
     if (isRegularWorkday(nextDate, holidays)) {
@@ -90,9 +84,7 @@ export async function loadAllOtRecords() {
   list.sort((a, b) => {
     const cmp = (b.date || "").localeCompare(a.date || "");
     if (cmp !== 0) return cmp;
-    const at = a.createdAt?.seconds || 0;
-    const bt = b.createdAt?.seconds || 0;
-    return bt - at;
+    return (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0);
   });
   return list;
 }
@@ -174,7 +166,7 @@ export async function approveOrRejectRecord(record, decision, currentUser, rejec
 }
 
 export function renderOtPage(container, ctx) {
-  const { state, showToast, getHKToday, onOtChanged } = ctx;
+  const { state, showToast, getHKToday, tryAutoSyncShared, onOtChanged } = ctx;
   const isApprover = ["admin", "approver"].includes(state.user.role);
   const fullDayHrs = Number(state.settings.fullDayHours || 9.0);
   const halfDayHrs = Number(state.settings.halfDayHours || 4.0);
@@ -205,7 +197,6 @@ export function renderOtPage(container, ctx) {
     return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">Pending</span>`;
   }
 
-  // Filter ledger rows
   const filteredRecords = state.otRecords.filter(r => {
     if (ui.filterStatus !== "ALL" && r.status !== ui.filterStatus) return false;
     if (ui.filterType !== "ALL" && r.type !== ui.filterType) return false;
@@ -221,9 +212,7 @@ export function renderOtPage(container, ctx) {
     CUSTOM: "Custom Hours"
   }[dt] || dt || "Claim");
 
-  // --- Render Shell ---
   container.innerHTML = `
-    <!-- Personal OT Balance Strip -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
       <div class="bg-white rounded-xl border border-slate-200 p-4">
         <div class="text-[11px] font-semibold text-slate-500 uppercase">My Available Balance</div>
@@ -247,7 +236,6 @@ export function renderOtPage(container, ctx) {
       </div>
     </div>
 
-    <!-- Tab Selector -->
     <div class="flex flex-wrap gap-2 mb-4 border-b border-slate-200 pb-3">
       <button data-ot-tab="earn" class="px-4 py-2 rounded-lg text-sm font-semibold ${ui.activeTab === "earn" ? "bg-indigo-600 text-white" : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"}">
         + Log Earned OT
@@ -261,11 +249,9 @@ export function renderOtPage(container, ctx) {
       </button>
     </div>
 
-    <!-- Tab Body -->
     <div id="ot-tab-body"></div>
   `;
 
-  // Wire tabs
   container.querySelectorAll("[data-ot-tab]").forEach(btn => {
     btn.addEventListener("click", () => {
       ui.activeTab = btn.dataset.otTab;
@@ -275,9 +261,7 @@ export function renderOtPage(container, ctx) {
 
   const body = document.getElementById("ot-tab-body");
 
-  // =========================================================================
   // TAB 1: LOG EARNED OT
-  // =========================================================================
   if (ui.activeTab === "earn") {
     const presetButtons = state.shifts.length
       ? state.shifts
@@ -325,7 +309,6 @@ export function renderOtPage(container, ctx) {
             </div>
           </div>
 
-          <!-- Overnight Non-Office Time Calculator -->
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-4">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-bold text-slate-700">Non-Office Hour Calculator (Office: ${esc(state.settings.officeStart)}–${esc(state.settings.officeEnd)})</span>
@@ -398,7 +381,6 @@ export function renderOtPage(container, ctx) {
     endEl.addEventListener("change", () => { if (startEl.value) runCalc(); });
     dateEl.addEventListener("change", () => { if (startEl.value && endEl.value) runCalc(); });
 
-    // Quick Batch Presets
     body.querySelectorAll("[data-preset-code]").forEach(btn => {
       btn.addEventListener("click", () => {
         catEl.value = "TWS Batch";
@@ -462,9 +444,7 @@ export function renderOtPage(container, ctx) {
     });
   }
 
-  // =========================================================================
-  // TAB 2: CLAIM / CONSUME OT (1-to-1 Date Linked + Balance Validation)
-  // =========================================================================
+  // TAB 2: CLAIM / CONSUME OT
   if (ui.activeTab === "claim") {
     body.innerHTML = `
       <div class="bg-white rounded-xl border border-slate-200 p-6 max-w-2xl">
@@ -519,7 +499,7 @@ export function renderOtPage(container, ctx) {
           <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
             ${isApprover
               ? `<label class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700 cursor-pointer">
-                  <input type="checkbox" name="autoApprove" checked class="rounded" /> Approve immediately (also blocks Roster & Calendar)
+                  <input type="checkbox" name="autoApprove" checked class="rounded" /> Approve immediately (also syncs to Calendar)
                 </label>`
               : `<span class="text-xs text-slate-500">Once approved, this date automatically appears on the Team Calendar & Roster.</span>`}
             <button type="submit" id="btn-submit-claim" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-sm">
@@ -578,7 +558,7 @@ export function renderOtPage(container, ctx) {
       const status = isApprover && fd.get("autoApprove") === "on" ? "APPROVED" : "PENDING";
 
       try {
-        const docRef = await addDoc(collection(db, "ot_records"), {
+        const payload = {
           userEmail: targetEmail,
           userName: targetUser.name,
           date: dateStr,
@@ -598,7 +578,8 @@ export function renderOtPage(container, ctx) {
           approvedAt: status === "APPROVED" ? serverTimestamp() : null,
           rejectReason: "",
           createdAt: serverTimestamp()
-        });
+        };
+        const docRef = await addDoc(collection(db, "ot_records"), payload);
 
         await addDoc(collection(db, "audit_logs"), {
           actorEmail: state.user.email,
@@ -610,6 +591,10 @@ export function renderOtPage(container, ctx) {
           timestamp: serverTimestamp()
         });
 
+        if (status === "APPROVED") {
+          await tryAutoSyncShared?.([buildOtClaimEvent({ id: docRef.id, ...payload })]);
+        }
+
         showToast(`Claimed -${hours}h on ${dateStr} (${status})!`, "success");
         ui.activeTab = "ledger";
         await onOtChanged();
@@ -619,12 +604,9 @@ export function renderOtPage(container, ctx) {
     });
   }
 
-  // =========================================================================
-  // TAB 3: APPROVALS & FULL TRANSACTION LEDGER
-  // =========================================================================
+  // TAB 3: APPROVALS & LEDGER
   if (ui.activeTab === "ledger") {
     body.innerHTML = `
-      <!-- Filter Bar -->
       <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 flex flex-wrap items-center gap-3 text-xs">
         <select id="f-status" class="border rounded-lg px-2.5 py-1.5">
           <option value="ALL" ${ui.filterStatus === "ALL" ? "selected" : ""}>All Status</option>
@@ -648,7 +630,6 @@ export function renderOtPage(container, ctx) {
         <span class="ml-auto text-slate-500">${filteredRecords.length} record(s)</span>
       </div>
 
-      <!-- Ledger Table -->
       <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table class="w-full text-xs text-left min-w-[860px]">
           <thead class="bg-slate-50 text-slate-600 border-b">
@@ -704,7 +685,6 @@ export function renderOtPage(container, ctx) {
       </div>
     `;
 
-    // Wire filters
     document.getElementById("f-status").addEventListener("change", (e) => { ui.filterStatus = e.target.value; renderOtPage(container, ctx); });
     document.getElementById("f-type").addEventListener("change", (e) => { ui.filterType = e.target.value; renderOtPage(container, ctx); });
     document.getElementById("f-staff").addEventListener("change", (e) => { ui.filterStaff = e.target.value; renderOtPage(container, ctx); });
@@ -714,13 +694,15 @@ export function renderOtPage(container, ctx) {
       renderOtPage(container, ctx);
     });
 
-    // Wire Approve / Reject / Delete
     body.querySelectorAll("[data-approve]").forEach(btn => {
       btn.addEventListener("click", async () => {
         const rec = state.otRecords.find(r => r.id === btn.dataset.approve);
         if (!rec) return;
         try {
           await approveOrRejectRecord(rec, "APPROVED", state.user);
+          if (rec.type === "CLAIM") {
+            await tryAutoSyncShared?.([buildOtClaimEvent({ ...rec, status: "APPROVED" })]);
+          }
           showToast(`Approved ${rec.userName}'s ${rec.hours}h ${rec.type}!`, "success");
           await onOtChanged();
         } catch (err) {
@@ -736,6 +718,9 @@ export function renderOtPage(container, ctx) {
         const reason = prompt("Reason for rejection (optional):") ?? "";
         try {
           await approveOrRejectRecord(rec, "REJECTED", state.user, reason.trim());
+          if (rec.type === "CLAIM") {
+            await tryAutoSyncShared?.([buildOtClaimEvent(rec, true)]);
+          }
           showToast(`Rejected ${rec.userName}'s entry.`, "info");
           await onOtChanged();
         } catch (err) {
@@ -759,6 +744,9 @@ export function renderOtPage(container, ctx) {
             details: `Deleted ${rec.type} (${rec.hours}h on ${rec.date}) for ${rec.userName}`,
             timestamp: serverTimestamp()
           });
+          if (rec.type === "CLAIM") {
+            await tryAutoSyncShared?.([buildOtClaimEvent(rec, true)]);
+          }
           showToast("Record deleted", "info");
           await onOtChanged();
         } catch (err) {
