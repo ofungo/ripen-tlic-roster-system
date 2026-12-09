@@ -1,5 +1,5 @@
 import {
-  collection, doc, getDocs, setDoc, addDoc, deleteDoc,
+  collection, doc, getDocs, addDoc, deleteDoc,
   query, where, writeBatch, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
@@ -95,16 +95,16 @@ export function detectConflicts(dateStr, row, availabilityList, holidayInfo) {
 
 export function renderRosterPage(container, ctx) {
   const { state, showToast, getHKToday, onDataChanged } = ctx;
-  const canEdit = ["admin", "approver"].includes(state.user.role);
+  const isApprover = ["admin", "approver"].includes(state.user.role);
+  const canEdit = state.user.active === true; // All active staff can edit Roster
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const dates = getMonthDates(yearMonth);
 
   const activeStaff = state.employees.filter(e => e.active);
-  const staffNames = activeStaff.map(e => e.name);
+  const staffNames = [...new Set(activeStaff.map(e => e.name))];
   if (!staffNames.includes("Oper")) staffNames.push("Oper");
 
-  // Working copy of modified rows before batch save
   const dirtyRows = new Map();
 
   function getRowData(dateStr) {
@@ -167,7 +167,6 @@ export function renderRosterPage(container, ctx) {
     </select>`;
   }
 
-  // Render Shell
   container.innerHTML = `
     <!-- Toolbar -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -192,21 +191,21 @@ export function renderRosterPage(container, ctx) {
           <button id="btn-auto-tag" class="px-3 py-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-semibold">
             Auto-Tag 3rd Sun & Month-End
           </button>
-        ` : `<span class="text-xs text-slate-500">Read-only view (Approver/Admin to edit)</span>`}
+        ` : ""}
       </div>
     </div>
 
-    <!-- Active Leave / Unavailable Strip for this Month -->
+    <!-- Active Leave / Unavailable / Approved OT Comp-Off Strip -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
       <div class="flex items-center justify-between mb-2">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Leave & Unavailable Notices (${yearMonth})</h3>
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Leave, Unavailable & Approved Comp-Off (${yearMonth})</h3>
         <span class="text-xs text-slate-400">${state.availabilityList.length} notice(s)</span>
       </div>
       ${state.availabilityList.length === 0
         ? `<p class="text-xs text-slate-400">No leave or unavailable notices recorded for this month.</p>`
         : `<div class="flex flex-wrap gap-2">
             ${state.availabilityList.map(a => {
-              const canDel = !a.isOtClaim && (canEdit || a.userEmail === state.user.email);
+              const canDel = !a.isOtClaim && (isApprover || a.userEmail === state.user.email);
               const badgeColor = a.isOtClaim
                 ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                 : a.type === "Annual Leave"
@@ -261,7 +260,7 @@ export function renderRosterPage(container, ctx) {
               <tr data-date="${dateStr}" class="${rowBg} hover:bg-slate-50/90 transition-colors">
                 <td class="px-3 py-2 align-top">
                   <div class="flex items-center gap-1.5">
-                    <span class="font-mono font-bold text-slate-800">${dateStr.slice(5)}</span>
+                    <span class="font-mono font-bold text-slate-800 whitespace-nowrap">${dateStr.slice(5)}</span>
                     <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${isSun ? "bg-rose-100 text-rose-700" : isSat ? "bg-indigo-100 text-indigo-700" : "bg-slate-200 text-slate-700"}">${dayName}</span>
                     ${isToday ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">TODAY</span>` : ""}
                   </div>
@@ -311,7 +310,7 @@ export function renderRosterPage(container, ctx) {
         <form id="avail-form" class="space-y-3 text-sm">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Staff Member</label>
-            ${canEdit
+            ${isApprover
               ? `<select name="userEmail" class="w-full border rounded-lg px-3 py-2">
                   ${activeStaff.map(e => `<option value="${esc(e.email)}" ${e.email === state.user.email ? "selected" : ""}>${esc(e.name)} (${esc(e.email)})</option>`).join("")}
                 </select>`
@@ -371,7 +370,6 @@ export function renderRosterPage(container, ctx) {
       });
     });
 
-    // Fill Blank PROD from UAT (Mon-Fri non-PH)
     document.getElementById("btn-copy-uat-prd").addEventListener("click", () => {
       let count = 0;
       for (const { dateStr, dow } of dates) {
@@ -387,7 +385,6 @@ export function renderRosterPage(container, ctx) {
       showToast(count ? `Copied UAT → PROD for ${count} day(s). Click Save to commit.` : "No blank weekday PROD slots to fill.", "info");
     });
 
-    // Copy Week 1 (first Mon-Sat found) to Rest of Month, skipping HK PH
     document.getElementById("btn-copy-prev-week").addEventListener("click", () => {
       const templateByDow = {};
       for (const { dateStr, dow } of dates) {
@@ -402,7 +399,7 @@ export function renderRosterPage(container, ctx) {
       for (const { dateStr, dow } of dates) {
         if (dow === 0 || state.holidays[dateStr] || !templateByDow[dow]) continue;
         const cur = getRowData(dateStr);
-        if (cur.uatPrimary || cur.prdPrimary) continue; // Don't overwrite already-assigned days
+        if (cur.uatPrimary || cur.prdPrimary) continue;
         const tpl = templateByDow[dow];
         const patch = {
           uatPrimary: dow === 6 ? "" : tpl.uatPrimary,
@@ -420,10 +417,8 @@ export function renderRosterPage(container, ctx) {
       showToast(filled ? `Filled ${filled} day(s) from Week 1 pattern (skipped HK PH). Click Save.` : "No empty days left to fill.", "info");
     });
 
-    // Auto-Tag 3rd Sunday LIFE21 Reboot & Month-End Extended Tasks
     document.getElementById("btn-auto-tag").addEventListener("click", () => {
       let tagged = 0;
-      // 3rd Sunday
       const sundays = dates.filter(d => d.dow === 0);
       if (sundays[2]) {
         const d3 = sundays[2].dateStr;
@@ -435,7 +430,6 @@ export function renderRosterPage(container, ctx) {
           tagged++;
         }
       }
-      // Last non-Sunday, non-PH day = MonthEnd extended tasks
       const lastBatchDay = [...dates].reverse().find(d => d.dow !== 0 && !state.holidays[d.dateStr]);
       if (lastBatchDay) {
         const dm = lastBatchDay.dateStr;
@@ -450,7 +444,6 @@ export function renderRosterPage(container, ctx) {
       showToast(tagged ? `Tagged ${tagged} monthly event(s). Click Save to commit.` : "Monthly events already tagged.", "info");
     });
 
-    // Discard & Save Batch
     document.getElementById("btn-discard-roster").addEventListener("click", () => onDataChanged(yearMonth));
     document.getElementById("btn-save-roster").addEventListener("click", async () => {
       const btn = document.getElementById("btn-save-roster");
