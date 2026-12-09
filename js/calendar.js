@@ -1,9 +1,13 @@
 import { doc, setDoc, addDoc, collection, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
 import { esc, getMonthDates, shiftMonth, getUnavailableForDate, detectConflicts } from "./roster.js";
+import {
+  buildRosterDayEvents, buildMonthEvents,
+  syncSharedCalendarEvents, syncPersonalGoogleCalendar, downloadIcsFile
+} from "./gcal.js";
 
 export function renderCalendarPage(container, ctx) {
-  const { state, showToast, getHKToday, onMonthChange, onJumpToRoster, onLogOtForDate } = ctx;
+  const { state, showToast, getHKToday, tryAutoSyncShared, onMonthChange, onJumpToRoster, onLogOtForDate } = ctx;
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const dates = getMonthDates(yearMonth);
@@ -100,16 +104,36 @@ export function renderCalendarPage(container, ctx) {
     return opts.join("");
   };
 
+  const gcal = state.settings.gcal || {};
+  const hasShared = Boolean(gcal.webhookUrl && gcal.webhookToken);
+  const hasOAuth = Boolean(gcal.oauthClientId);
+
   container.innerHTML = `
-    <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2">
-        <button id="cal-prev" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">◀</button>
-        <span class="text-base font-bold text-slate-800 min-w-[155px] text-center">${monthLabel}</span>
-        <button id="cal-next" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">▶</button>
-        <button id="cal-today" class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold">Today</button>
+    <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <button id="cal-prev" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">◀</button>
+          <span class="text-base font-bold text-slate-800 min-w-[155px] text-center">${monthLabel}</span>
+          <button id="cal-next" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">▶</button>
+          <button id="cal-today" class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-lg text-xs font-semibold">Today</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          ${hasShared ? `
+            <button id="btn-sync-shared-month" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg">
+              🔄 Sync Month → Shared Cal
+            </button>` : ""}
+          ${hasOAuth ? `
+            <button id="btn-sync-personal-month" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg">
+              📅 Sync My Shifts → Google Cal
+            </button>` : ""}
+          <button id="btn-export-ics" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg" title="Works with Google Calendar, Apple Calendar & Outlook">
+            ⬇ Export .ics ${f.myOnly ? "(Mine)" : "(All)"}
+          </button>
+        </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3 text-xs">
+      <div class="flex flex-wrap items-center gap-3 text-xs pt-2 border-t border-slate-100">
         <label class="inline-flex items-center gap-1.5 font-semibold text-indigo-700 cursor-pointer">
           <input type="checkbox" data-cal-filter="myOnly" ${f.myOnly ? "checked" : ""} class="rounded" /> My Shifts Only
         </label>
@@ -182,9 +206,10 @@ export function renderCalendarPage(container, ctx) {
           </div>
           <div id="cal-modal-extra" class="space-y-2 pt-1"></div>
           <div class="flex flex-wrap justify-between items-center gap-2 pt-3 border-t">
-            <div class="flex gap-2">
-              <button type="button" id="cal-modal-logot" class="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100">+ Log OT</button>
-              <button type="button" id="cal-modal-edit" class="px-3 py-2 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200">Full Roster</button>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" id="cal-modal-logot" class="px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100">+ Log OT</button>
+              <button type="button" id="cal-modal-ics" class="px-2.5 py-2 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200">⬇ .ics</button>
+              <button type="button" id="cal-modal-edit" class="px-2.5 py-2 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200">Roster</button>
             </div>
             <div class="flex gap-2">
               <button type="button" id="cal-modal-ok" class="px-3.5 py-2 rounded-lg border text-slate-600">Cancel</button>
@@ -199,6 +224,52 @@ export function renderCalendarPage(container, ctx) {
   document.getElementById("cal-prev").addEventListener("click", () => onMonthChange(shiftMonth(yearMonth, -1)));
   document.getElementById("cal-next").addEventListener("click", () => onMonthChange(shiftMonth(yearMonth, 1)));
   document.getElementById("cal-today").addEventListener("click", () => onMonthChange(todayStr.slice(0, 7)));
+
+  // Calendar Sync Buttons
+  document.getElementById("btn-sync-shared-month")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-sync-shared-month");
+    btn.disabled = true;
+    btn.textContent = "Syncing...";
+    try {
+      const events = buildMonthEvents(state, { onlyForUserName: null, includeDeletes: true });
+      const res = await syncSharedCalendarEvents(events, gcal);
+      showToast(`Shared Calendar synced! Created: ${res.created}, Updated: ${res.updated}, Removed: ${res.deleted}`, "success");
+    } catch (err) {
+      showToast(`Shared sync failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔄 Sync Month → Shared Cal";
+    }
+  });
+
+  document.getElementById("btn-sync-personal-month")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-sync-personal-month");
+    btn.disabled = true;
+    btn.textContent = "Syncing...";
+    try {
+      const events = buildMonthEvents(state, { onlyForUserName: myName, includeDeletes: false });
+      if (events.length === 0) {
+        showToast(`No shifts or approved comp-off found for ${myName} in ${yearMonth}.`, "info");
+      } else {
+        const res = await syncPersonalGoogleCalendar(events, gcal.oauthClientId);
+        showToast(`Personal Google Calendar synced! Created: ${res.created}, Updated: ${res.updated}`, "success");
+      }
+    } catch (err) {
+      showToast(`Personal sync failed: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "📅 Sync My Shifts → Google Cal";
+    }
+  });
+
+  document.getElementById("btn-export-ics")?.addEventListener("click", () => {
+    const events = buildMonthEvents(state, {
+      onlyForUserName: f.myOnly ? myName : null,
+      includeDeletes: false
+    });
+    const ok = downloadIcsFile(events, `RIPEN_TLIC_${yearMonth}${f.myOnly ? `_${myName}` : ""}.ics`);
+    showToast(ok ? "Calendar .ics file downloaded!" : "No events to export for this selection.", ok ? "success" : "info");
+  });
 
   container.querySelectorAll("[data-cal-filter]").forEach(cb => {
     cb.addEventListener("change", () => {
@@ -216,6 +287,12 @@ export function renderCalendarPage(container, ctx) {
   document.getElementById("cal-modal-ok").addEventListener("click", closeModal);
   document.getElementById("cal-modal-edit").addEventListener("click", () => { closeModal(); onJumpToRoster(); });
   document.getElementById("cal-modal-logot").addEventListener("click", () => { closeModal(); onLogOtForDate?.(selectedModalDate); });
+  document.getElementById("cal-modal-ics").addEventListener("click", () => {
+    const row = state.rosterMap[selectedModalDate] || {};
+    const evs = buildRosterDayEvents(selectedModalDate, row, state.holidays).filter(e => !e.delete);
+    const ok = downloadIcsFile(evs, `RIPEN_TLIC_${selectedModalDate}.ics`);
+    showToast(ok ? `Downloaded .ics for ${selectedModalDate}!` : "No shifts/notes on this date to export.", ok ? "success" : "info");
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -243,6 +320,7 @@ export function renderCalendarPage(container, ctx) {
         details: `Updated ${selectedModalDate} via Calendar (UAT: ${payload.uatPrimary || "-"}, PRD: ${payload.prdPrimary || "-"})`,
         timestamp: serverTimestamp()
       });
+      await tryAutoSyncShared?.(buildRosterDayEvents(selectedModalDate, payload, state.holidays));
       closeModal();
       showToast?.(`Saved schedule for ${selectedModalDate}!`, "success");
       await onMonthChange(yearMonth);
