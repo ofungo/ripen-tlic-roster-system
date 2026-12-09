@@ -3,6 +3,7 @@ import {
   query, where, writeBatch, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
+import { buildRosterDayEvents, buildAvailabilityEvent } from "./gcal.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -94,9 +95,9 @@ export function detectConflicts(dateStr, row, availabilityList, holidayInfo) {
 }
 
 export function renderRosterPage(container, ctx) {
-  const { state, showToast, getHKToday, onDataChanged } = ctx;
+  const { state, showToast, getHKToday, tryAutoSyncShared, onDataChanged } = ctx;
   const isApprover = ["admin", "approver"].includes(state.user.role);
-  const canEdit = state.user.active === true; // All active staff can edit Roster
+  const canEdit = state.user.active === true;
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const dates = getMonthDates(yearMonth);
@@ -168,7 +169,6 @@ export function renderRosterPage(container, ctx) {
   }
 
   container.innerHTML = `
-    <!-- Toolbar -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2">
         <button id="roster-prev" class="px-2.5 py-1.5 border rounded-lg text-sm hover:bg-slate-50">◀</button>
@@ -182,7 +182,7 @@ export function renderRosterPage(container, ctx) {
           + Mark Leave / Unavailable
         </button>
         ${canEdit ? `
-          <button id="btn-copy-uat-prd" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium" title="Copy UAT Primary & Backup to PROD for weekdays where PROD is blank">
+          <button id="btn-copy-uat-prd" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium">
             Fill Blank PROD from UAT
           </button>
           <button id="btn-copy-prev-week" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium">
@@ -195,7 +195,6 @@ export function renderRosterPage(container, ctx) {
       </div>
     </div>
 
-    <!-- Active Leave / Unavailable / Approved OT Comp-Off Strip -->
     <div class="bg-white rounded-xl border border-slate-200 p-4 mb-4">
       <div class="flex items-center justify-between mb-2">
         <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Leave, Unavailable & Approved Comp-Off (${yearMonth})</h3>
@@ -223,7 +222,6 @@ export function renderRosterPage(container, ctx) {
           </div>`}
     </div>
 
-    <!-- Roster Table -->
     <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-xs text-left border-collapse min-w-[980px]">
         <thead class="bg-slate-50 text-slate-600 border-b sticky top-0 z-10">
@@ -293,14 +291,12 @@ export function renderRosterPage(container, ctx) {
       </table>
     </div>
 
-    <!-- Floating Batch Save Bar -->
     <div id="roster-save-bar" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl flex items-center gap-4">
       <span id="roster-dirty-count" class="text-sm font-medium">0 unsaved day(s)</span>
       <button id="btn-discard-roster" class="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs">Discard</button>
       <button id="btn-save-roster" class="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold">Save All Changes</button>
     </div>
 
-    <!-- Modal: Mark Leave / Unavailable -->
     <div id="avail-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6">
         <div class="flex justify-between items-center mb-4">
@@ -349,7 +345,6 @@ export function renderRosterPage(container, ctx) {
     </div>
   `;
 
-  // --- Wire Month Switcher ---
   async function goToMonth(nextMonth) {
     if (dirtyRows.size > 0 && !confirm("You have unsaved changes. Switch month and discard them?")) return;
     await onDataChanged(nextMonth);
@@ -361,7 +356,6 @@ export function renderRosterPage(container, ctx) {
     if (e.target.value) goToMonth(e.target.value);
   });
 
-  // --- Wire Inline Edits ---
   if (canEdit) {
     container.querySelectorAll("select[data-date], input[data-date]").forEach(el => {
       const evt = el.tagName === "SELECT" ? "change" : "input";
@@ -451,6 +445,7 @@ export function renderRosterPage(container, ctx) {
       btn.textContent = "Saving...";
       try {
         const batch = writeBatch(db);
+        const gcalEvents = [];
         for (const [dateStr, row] of dirtyRows.entries()) {
           batch.set(doc(db, "roster", dateStr), {
             date: dateStr,
@@ -459,6 +454,7 @@ export function renderRosterPage(container, ctx) {
             updatedBy: state.user.email,
             updatedAt: serverTimestamp()
           }, { merge: true });
+          gcalEvents.push(...buildRosterDayEvents(dateStr, row, state.holidays));
         }
         await batch.commit();
         await addDoc(collection(db, "audit_logs"), {
@@ -469,6 +465,7 @@ export function renderRosterPage(container, ctx) {
           details: `Updated ${dirtyRows.size} day(s) in ${yearMonth}`,
           timestamp: serverTimestamp()
         });
+        await tryAutoSyncShared?.(gcalEvents);
         showToast(`Saved ${dirtyRows.size} day(s) to Firestore!`, "success");
         await onDataChanged(yearMonth);
       } catch (err) {
@@ -479,7 +476,6 @@ export function renderRosterPage(container, ctx) {
     });
   }
 
-  // --- Wire Leave / Unavailable Modal ---
   const modal = document.getElementById("avail-modal");
   document.getElementById("btn-open-avail").addEventListener("click", () => modal.classList.remove("hidden"));
   document.getElementById("btn-close-avail").addEventListener("click", () => modal.classList.add("hidden"));
@@ -497,7 +493,7 @@ export function renderRosterPage(container, ctx) {
     const targetUser = state.employees.find(u => u.email === targetEmail) || state.user;
 
     try {
-      await addDoc(collection(db, "availability"), {
+      const payload = {
         userEmail: targetEmail,
         userName: targetUser.name,
         startDate,
@@ -506,7 +502,9 @@ export function renderRosterPage(container, ctx) {
         note: fd.get("note").toString().trim(),
         createdBy: state.user.email,
         createdAt: serverTimestamp()
-      });
+      };
+      const ref = await addDoc(collection(db, "availability"), payload);
+      await tryAutoSyncShared?.([buildAvailabilityEvent({ id: ref.id, ...payload })]);
       modal.classList.add("hidden");
       showToast(`Saved ${fd.get("type")} for ${targetUser.name}!`, "success");
       await onDataChanged(yearMonth);
@@ -518,8 +516,10 @@ export function renderRosterPage(container, ctx) {
   container.querySelectorAll("[data-del-avail]").forEach(btn => {
     btn.addEventListener("click", async () => {
       if (!confirm("Remove this leave/unavailable notice?")) return;
+      const item = state.rawAvailabilityList?.find(a => a.id === btn.dataset.delAvail);
       try {
         await deleteDoc(doc(db, "availability", btn.dataset.delAvail));
+        if (item) await tryAutoSyncShared?.([buildAvailabilityEvent(item, true)]);
         showToast("Notice removed", "info");
         await onDataChanged(yearMonth);
       } catch (err) {
