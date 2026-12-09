@@ -15,6 +15,9 @@ import {
 } from "./ot.js";
 import { renderReportsPage } from "./reports.js";
 import { renderMigrationAndAuditSection } from "./migration.js";
+import {
+  testSharedWebhook, syncSharedCalendarEvents, buildOtClaimEvent
+} from "./gcal.js";
 
 function getHKToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong" }).format(new Date());
@@ -30,7 +33,7 @@ const state = {
   holidayMeta: null,
   rosterMap: {},
   rawAvailabilityList: [],
-  availabilityList: [], // rawAvailabilityList + approved OT Claims for selectedMonth
+  availabilityList: [],
   otRecords: [],
   settings: {
     officeStart: "09:00",
@@ -38,7 +41,13 @@ const state = {
     fullDayHours: 9.0,
     halfDayHours: 4.0,
     highBalanceAlertHrs: 45,
-    customSpecialDays: {}
+    customSpecialDays: {},
+    gcal: {
+      webhookUrl: "",
+      webhookToken: "",
+      autoSyncShared: false,
+      oauthClientId: ""
+    }
   }
 };
 
@@ -52,10 +61,21 @@ function showToast(msg, type = "info") {
   el.className = `fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg text-sm font-medium transition-all ${colors[type] || colors.info}`;
   el.textContent = msg;
   el.classList.remove("hidden");
-  setTimeout(() => el.classList.add("hidden"), 3500);
+  setTimeout(() => el.classList.add("hidden"), 4000);
 }
 
-// Merge approved OT Comp-Off claims into availabilityList for conflict detection & Calendar display
+// Helper: auto-syncs events to Shared Google Calendar if enabled in Settings
+async function tryAutoSyncShared(events) {
+  const gcal = state.settings.gcal || {};
+  if (!gcal.autoSyncShared || !gcal.webhookUrl || !gcal.webhookToken) return;
+  try {
+    await syncSharedCalendarEvents(events, gcal);
+  } catch (err) {
+    console.warn("Shared Calendar auto-sync warning:", err.message);
+    showToast(`Saved to DB, but Shared Cal sync note: ${err.message}`, "info");
+  }
+}
+
 function syncMergedAvailability() {
   const approvedClaims = state.otRecords
     .filter(r => r.type === "CLAIM" && r.status === "APPROVED" && r.month === state.selectedMonth)
@@ -107,7 +127,14 @@ async function loadMasterData() {
     .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   state.shifts = shiftSnap.docs.map(d => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (a.code || "").localeCompare(b.code || ""));
-  if (setSnap.exists()) state.settings = { ...state.settings, ...setSnap.data() };
+  if (setSnap.exists()) {
+    const raw = setSnap.data();
+    state.settings = {
+      ...state.settings,
+      ...raw,
+      gcal: { ...state.settings.gcal, ...(raw.gcal || {}) }
+    };
+  }
 }
 
 async function loadSelectedMonthData(yearMonth = state.selectedMonth) {
@@ -179,7 +206,7 @@ async function renderPage(page) {
   if (page === "dashboard") return renderDashboard(main);
   if (page === "roster") {
     return renderRosterPage(main, {
-      state, showToast, getHKToday,
+      state, showToast, getHKToday, tryAutoSyncShared,
       onDataChanged: async (nextMonth) => {
         await loadSelectedMonthData(nextMonth);
         renderPage("roster");
@@ -188,7 +215,7 @@ async function renderPage(page) {
   }
   if (page === "calendar") {
     return renderCalendarPage(main, {
-      state, showToast, getHKToday,
+      state, showToast, getHKToday, tryAutoSyncShared,
       onMonthChange: async (nextMonth) => {
         await loadSelectedMonthData(nextMonth);
         renderPage("calendar");
@@ -202,7 +229,7 @@ async function renderPage(page) {
   }
   if (page === "ot") {
     return renderOtPage(main, {
-      state, showToast, getHKToday,
+      state, showToast, getHKToday, tryAutoSyncShared,
       onOtChanged: async () => {
         await refreshOtData();
         renderPage("ot");
@@ -238,7 +265,6 @@ function renderDashboard(container) {
   const upcomingHolidays = Object.values(state.holidays).filter(h => h.date >= today).slice(0, 4);
 
   container.innerHTML = `
-    <!-- Top KPI Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       <div class="bg-white p-5 rounded-xl border border-indigo-200">
         <div class="text-xs font-semibold text-indigo-600 uppercase">My OT Balance</div>
@@ -270,7 +296,6 @@ function renderDashboard(container) {
       </div>
     </div>
 
-    <!-- Approver Action Center -->
     ${isApprover && pendingList.length > 0 ? `
       <div class="bg-amber-50/70 border border-amber-300 rounded-xl p-5 mb-6">
         <div class="flex items-center justify-between mb-3">
@@ -297,7 +322,6 @@ function renderDashboard(container) {
     ` : ""}
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Team OT Balance Health -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-bold text-slate-800">Team OT Balance Health</h3>
@@ -306,11 +330,7 @@ function renderDashboard(container) {
         <div class="space-y-3">
           ${teamBalances.map(b => {
             const pct = Math.min(100, Math.max(0, Math.round((b.balance / Math.max(alertHrs * 1.6, 72)) * 100)));
-            const barColor = b.balance >= alertHrs * 1.6
-              ? "bg-rose-500"
-              : b.balance >= alertHrs
-                ? "bg-amber-500"
-                : "bg-indigo-500";
+            const barColor = b.balance >= alertHrs * 1.6 ? "bg-rose-500" : b.balance >= alertHrs ? "bg-amber-500" : "bg-indigo-500";
             return `
               <div>
                 <div class="flex justify-between text-xs mb-1">
@@ -325,7 +345,6 @@ function renderDashboard(container) {
         </div>
       </div>
 
-      <!-- Upcoming HK Holidays -->
       <div class="bg-white rounded-xl border border-slate-200 p-5">
         <div class="flex items-center justify-between mb-3">
           <h3 class="font-bold text-slate-800">Upcoming HK Public Holidays</h3>
@@ -361,6 +380,9 @@ function renderDashboard(container) {
       const rec = state.otRecords.find(r => r.id === btn.dataset.dashApprove);
       if (!rec) return;
       await approveOrRejectRecord(rec, "APPROVED", state.user);
+      if (rec.type === "CLAIM") {
+        await tryAutoSyncShared([buildOtClaimEvent({ ...rec, status: "APPROVED" })]);
+      }
       showToast(`Approved ${rec.userName}'s ${rec.hours}h ${rec.type}!`, "success");
       await refreshOtData();
       renderDashboard(container);
@@ -373,6 +395,9 @@ function renderDashboard(container) {
       if (!rec) return;
       const reason = prompt("Reason for rejection (optional):") ?? "";
       await approveOrRejectRecord(rec, "REJECTED", state.user, reason.trim());
+      if (rec.type === "CLAIM") {
+        await tryAutoSyncShared([buildOtClaimEvent(rec, true)]);
+      }
       showToast(`Rejected ${rec.userName}'s entry.`, "info");
       await refreshOtData();
       renderDashboard(container);
@@ -380,7 +405,7 @@ function renderDashboard(container) {
   });
 }
 
-// --- Employees (Duplicate Name Blocking + Edit/Delete) ---
+// --- Employees ---
 function renderEmployees(container) {
   const isAdmin = state.user.role === "admin";
   container.innerHTML = `
@@ -489,7 +514,6 @@ function renderEmployees(container) {
     const email = fd.get("email").toString().trim().toLowerCase();
     const tempPassword = fd.get("tempPassword").toString();
 
-    // Block duplicate display names across different emails
     const duplicate = state.employees.find(
       u => u.email !== email && (u.name || "").trim().toLowerCase() === name.toLowerCase()
     );
@@ -591,43 +615,80 @@ function renderShifts(container) {
   });
 }
 
-// --- Settings + Legacy Migration + Audit Log ---
+// --- Settings + Google Calendar Sync Config + Migration + Audit Log ---
 function renderSettings(container) {
   const isAdmin = state.user.role === "admin";
   const s = state.settings;
-  container.innerHTML = `
-    <div class="bg-white rounded-xl border border-slate-200 p-6 max-w-2xl">
-      <h3 class="font-bold text-slate-800 mb-4">OT & Office Hour Policy</h3>
-      <form id="settings-form" class="space-y-4">
-        <div class="grid grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Office Start (HKT)</label>
-            <input name="officeStart" type="time" value="${s.officeStart}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Office End (HKT)</label>
-            <input name="officeEnd" type="time" value="${s.officeEnd}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Full Day OT Claim (hrs)</label>
-            <input name="fullDayHours" type="number" step="0.5" value="${s.fullDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">Half Day OT Claim (hrs)</label>
-            <input name="halfDayHours" type="number" step="0.5" value="${s.halfDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-600 mb-1">High Balance Alert Threshold (hrs)</label>
-            <input name="highBalanceAlertHrs" type="number" step="1" value="${s.highBalanceAlertHrs}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
-          </div>
-        </div>
-        ${isAdmin ? `<button type="submit" class="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700">Save Settings</button>` : ""}
-      </form>
+  const g = s.gcal || {};
 
-      <hr class="my-6" />
-      <div class="text-sm text-slate-600">
-        <div class="font-bold text-slate-800 mb-1">HK Public Holiday Sync Status</div>
-        <p>Source: <b>${esc(state.holidayMeta?.source || "-")}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${esc(state.holidayMeta?.updatedAt || "-")}</p>
+  container.innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- OT & Office Hour Policy -->
+      <div class="bg-white rounded-xl border border-slate-200 p-6">
+        <h3 class="font-bold text-slate-800 mb-4">OT & Office Hour Policy</h3>
+        <form id="settings-form" class="space-y-4">
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Office Start (HKT)</label>
+              <input name="officeStart" type="time" value="${esc(s.officeStart)}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Office End (HKT)</label>
+              <input name="officeEnd" type="time" value="${esc(s.officeEnd)}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Full Day OT Claim (hrs)</label>
+              <input name="fullDayHours" type="number" step="0.5" value="${s.fullDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Half Day OT Claim (hrs)</label>
+              <input name="halfDayHours" type="number" step="0.5" value="${s.halfDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div class="col-span-2">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">High Balance Alert Threshold (hrs)</label>
+              <input name="highBalanceAlertHrs" type="number" step="1" value="${s.highBalanceAlertHrs}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+            </div>
+          </div>
+          ${isAdmin ? `<button type="submit" class="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700">Save Policy</button>` : ""}
+        </form>
+
+        <hr class="my-5" />
+        <div class="text-xs text-slate-600">
+          <div class="font-bold text-slate-800 mb-1">HK Public Holiday Sync Status</div>
+          <p>Source: <b>${esc(state.holidayMeta?.source || "-")}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${esc(state.holidayMeta?.updatedAt || "-")}</p>
+        </div>
+      </div>
+
+      <!-- Google Calendar Sync Settings -->
+      <div class="bg-white rounded-xl border border-slate-200 p-6">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-bold text-slate-800">Google Calendar Sync</h3>
+          <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[11px] font-semibold">Shared + Personal + .ics</span>
+        </div>
+        <form id="gcal-form" class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Shared Calendar Apps Script Web App URL</label>
+            <input name="webhookUrl" type="url" value="${esc(g.webhookUrl || "")}" ${isAdmin ? "" : "disabled"} placeholder="https://script.google.com/macros/s/.../exec" class="w-full border rounded-lg px-3 py-2 text-xs font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Shared Calendar Webhook Secret Token</label>
+            <input name="webhookToken" type="password" value="${esc(g.webhookToken || "")}" ${isAdmin ? "" : "disabled"} placeholder="Matches SECRET_TOKEN in Apps Script" class="w-full border rounded-lg px-3 py-2 text-xs font-mono" />
+          </div>
+          <label class="flex items-center gap-2 text-xs text-slate-700 pt-1">
+            <input type="checkbox" name="autoSyncShared" ${g.autoSyncShared ? "checked" : ""} ${isAdmin ? "" : "disabled"} class="rounded" />
+            <span>Auto-push changes to Shared Calendar on Roster Save & OT Claim Approval</span>
+          </label>
+          <hr class="my-2" />
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Personal Sync: Google OAuth Web Client ID (Optional)</label>
+            <input name="oauthClientId" type="text" value="${esc(g.oauthClientId || "")}" ${isAdmin ? "" : "disabled"} placeholder="xxxxxxxx.apps.googleusercontent.com" class="w-full border rounded-lg px-3 py-2 text-xs font-mono" />
+          </div>
+          ${isAdmin ? `
+          <div class="flex flex-wrap gap-2 pt-2">
+            <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg">Save Calendar Config</button>
+            <button type="button" id="btn-test-webhook" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg">Test Shared Webhook</button>
+          </div>` : `<p class="text-xs text-slate-400">Managed by Admin. Use the Calendar page to sync your personal schedule or export .ics.</p>`}
+        </form>
       </div>
     </div>
 
@@ -646,7 +707,38 @@ function renderSettings(container) {
       updatedAt: serverTimestamp()
     }, { merge: true });
     await loadMasterData();
-    showToast("Settings saved!", "success");
+    showToast("Policy settings saved!", "success");
+  });
+
+  document.getElementById("gcal-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await setDoc(doc(db, "settings", "global"), {
+      gcal: {
+        webhookUrl: fd.get("webhookUrl").toString().trim(),
+        webhookToken: fd.get("webhookToken").toString().trim(),
+        autoSyncShared: fd.get("autoSyncShared") === "on",
+        oauthClientId: fd.get("oauthClientId").toString().trim()
+      },
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    await loadMasterData();
+    showToast("Google Calendar config saved!", "success");
+  });
+
+  document.getElementById("btn-test-webhook")?.addEventListener("click", async () => {
+    const form = document.getElementById("gcal-form");
+    const cfg = {
+      webhookUrl: form.elements.webhookUrl.value.trim(),
+      webhookToken: form.elements.webhookToken.value.trim()
+    };
+    try {
+      showToast("Testing Shared Calendar connection...", "info");
+      const res = await testSharedWebhook(cfg);
+      showToast(`Connected to Shared Calendar: "${res.calendarName}"!`, "success");
+    } catch (err) {
+      showToast(`Webhook test failed: ${err.message}`, "error");
+    }
   });
 
   renderMigrationAndAuditSection(document.getElementById("settings-extra"), {
@@ -658,6 +750,22 @@ function renderSettings(container) {
     }
   });
 }
+
+// --- PWA Install Prompt Handler ---
+let deferredInstallPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.getElementById("btn-install-pwa")?.classList.remove("hidden");
+});
+
+document.getElementById("btn-install-pwa")?.addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  document.getElementById("btn-install-pwa")?.classList.add("hidden");
+});
 
 // --- Auth & Navigation ---
 document.getElementById("btn-google-login").addEventListener("click", async () => {
