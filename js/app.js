@@ -337,7 +337,7 @@ function renderDashboard(container) {
           ${upcomingHolidays.map(h => `
             <div class="py-2.5 flex justify-between text-xs">
               <span class="font-mono font-bold text-slate-800">${h.date}</span>
-              <span class="text-slate-600">${esc(h.nameEn)}${h.nameTc ? `(${esc(h.nameTc)})` : ""}</span>
+              <span class="text-slate-600">${esc(h.nameEn)} ${h.nameTc ? `(${esc(h.nameTc)})` : ""}</span>
             </div>
           `).join("") || `<p class="text-xs text-amber-600">No HK holidays loaded yet.</p>`}
         </div>
@@ -554,7 +554,7 @@ function renderShifts(container) {
             <span class="w-3 h-10 rounded-full" style="background:${s.color || "#2563eb"}"></span>
             <div>
               <div class="font-bold text-slate-800">${esc(s.name)} <span class="text-xs font-mono bg-slate-100 px-1.5 py-0.5 rounded">${esc(s.code)}</span></div>
-              <div class="text-xs text-slate-500 mt-0.5">${esc(s.startTime)} –${esc(s.endTime)} · Default OT: <b>${s.defaultOtHrs} hrs</b></div>
+              <div class="text-xs text-slate-500 mt-0.5">${esc(s.startTime)} – ${esc(s.endTime)} · Default OT: <b>${s.defaultOtHrs} hrs</b></div>
             </div>
           </div>
           ${isAdmin ? `<button data-del-shift="${esc(s.id)}" class="text-xs text-rose-600 hover:underline">Delete</button>` : ""}
@@ -574,4 +574,137 @@ function renderShifts(container) {
       startTime: fd.get("startTime"),
       endTime: fd.get("endTime"),
       defaultOtHrs: parseFloat(fd.get("defaultOtHrs")),
-      color
+      color: fd.get("color")
+    }, { merge: true });
+    showToast(`Saved shift ${code}`, "success");
+    await loadMasterData();
+    renderShifts(container);
+  });
+
+  container.querySelectorAll("[data-del-shift]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      await deleteDoc(doc(db, "shifts", btn.dataset.delShift));
+      showToast("Shift deleted", "info");
+      await loadMasterData();
+      renderShifts(container);
+    });
+  });
+}
+
+// --- Settings + Legacy Migration + Audit Log ---
+function renderSettings(container) {
+  const isAdmin = state.user.role === "admin";
+  const s = state.settings;
+  container.innerHTML = `
+    <div class="bg-white rounded-xl border border-slate-200 p-6 max-w-2xl">
+      <h3 class="font-bold text-slate-800 mb-4">OT & Office Hour Policy</h3>
+      <form id="settings-form" class="space-y-4">
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Office Start (HKT)</label>
+            <input name="officeStart" type="time" value="${s.officeStart}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Office End (HKT)</label>
+            <input name="officeEnd" type="time" value="${s.officeEnd}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Full Day OT Claim (hrs)</label>
+            <input name="fullDayHours" type="number" step="0.5" value="${s.fullDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Half Day OT Claim (hrs)</label>
+            <input name="halfDayHours" type="number" step="0.5" value="${s.halfDayHours}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">High Balance Alert Threshold (hrs)</label>
+            <input name="highBalanceAlertHrs" type="number" step="1" value="${s.highBalanceAlertHrs}" ${isAdmin ? "" : "disabled"} class="w-full border rounded-lg px-3 py-2 text-sm" />
+          </div>
+        </div>
+        ${isAdmin ? `<button type="submit" class="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700">Save Settings</button>` : ""}
+      </form>
+
+      <hr class="my-6" />
+      <div class="text-sm text-slate-600">
+        <div class="font-bold text-slate-800 mb-1">HK Public Holiday Sync Status</div>
+        <p>Source: <b>${esc(state.holidayMeta?.source || "-")}</b> · Loaded: <b>${state.holidayMeta?.count || 0}</b> dates · Last Sync: ${esc(state.holidayMeta?.updatedAt || "-")}</p>
+      </div>
+    </div>
+
+    <div id="settings-extra"></div>
+  `;
+
+  document.getElementById("settings-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await setDoc(doc(db, "settings", "global"), {
+      officeStart: fd.get("officeStart"),
+      officeEnd: fd.get("officeEnd"),
+      fullDayHours: parseFloat(fd.get("fullDayHours")),
+      halfDayHours: parseFloat(fd.get("halfDayHours")),
+      highBalanceAlertHrs: parseFloat(fd.get("highBalanceAlertHrs")),
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    await loadMasterData();
+    showToast("Settings saved!", "success");
+  });
+
+  renderMigrationAndAuditSection(document.getElementById("settings-extra"), {
+    state,
+    showToast,
+    onMigrationComplete: async () => {
+      await Promise.all([loadMasterData(), loadSelectedMonthData(), refreshOtData()]);
+      renderPage("reports");
+    }
+  });
+}
+
+// --- Auth & Navigation ---
+document.getElementById("btn-google-login").addEventListener("click", async () => {
+  document.getElementById("login-error").classList.add("hidden");
+  try { await loginWithGoogle(); }
+  catch (err) {
+    const el = document.getElementById("login-error");
+    el.textContent = err.message;
+    el.classList.remove("hidden");
+  }
+});
+
+document.getElementById("email-login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  document.getElementById("login-error").classList.add("hidden");
+  try {
+    await loginWithEmail(document.getElementById("login-email").value, document.getElementById("login-password").value);
+  } catch (err) {
+    const el = document.getElementById("login-error");
+    el.textContent = "Invalid email or password.";
+    el.classList.remove("hidden");
+  }
+});
+
+document.getElementById("btn-logout").addEventListener("click", logoutUser);
+document.querySelectorAll("[data-nav]").forEach(btn => {
+  btn.addEventListener("click", () => renderPage(btn.dataset.nav));
+});
+
+watchAuthState(
+  async (userProfile) => {
+    state.user = userProfile;
+    document.getElementById("login-screen").classList.add("hidden");
+    document.getElementById("app-shell").classList.remove("hidden");
+    document.getElementById("user-badge").textContent = `${userProfile.name} (${userProfile.role})`;
+    await Promise.all([loadHKHolidays(), loadMasterData(), loadSelectedMonthData(), refreshOtData()]);
+    renderPage("dashboard");
+  },
+  (reason) => {
+    document.getElementById("app-shell").classList.add("hidden");
+    document.getElementById("login-screen").classList.remove("hidden");
+    const el = document.getElementById("login-error");
+    el.textContent = reason;
+    el.classList.remove("hidden");
+  },
+  () => {
+    document.getElementById("app-shell").classList.add("hidden");
+    document.getElementById("login-screen").classList.remove("hidden");
+  }
+);
