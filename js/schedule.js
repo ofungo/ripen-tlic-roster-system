@@ -262,15 +262,19 @@ function renderStaffMatrixView(container, ctx) {
   }
 
   container.innerHTML = `
-    <!-- Legend -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3 text-[11px]">
+    <!-- Staff Matrix Section Header & Legend -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-[11px]">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-600 text-white font-bold">U1</span><span class="text-slate-500 mr-1">UAT Pri</span>
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 font-bold">U2</span><span class="text-slate-500 mr-1">UAT Bak</span>
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 text-white font-bold">P1</span><span class="text-slate-500 mr-1">PROD Pri</span>
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 font-bold">P2</span><span class="text-slate-500 mr-1">PROD Bak</span>
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold">CO</span><span class="text-slate-500 mr-1">Comp-Off</span>
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">OFF</span><span class="text-slate-500">Leave / Unavail</span>
+        <div class="flex items-center gap-1.5 mr-1">
+          <span class="w-6 h-6 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("users", "w-3.5 h-3.5")}</span>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Staff Matrix</h3>
+        </div>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-600 text-white font-bold text-[10px]">U1</span><span class="text-slate-500">UAT Pri</span>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[10px]">U2</span><span class="text-slate-500">UAT Bak</span>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">P1</span><span class="text-slate-500">PROD Pri</span>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px]">P2</span><span class="text-slate-500">PROD Bak</span>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">CO</span><span class="text-slate-500">Comp-Off</span>
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">OFF</span><span class="text-slate-500">Leave</span>
       </div>
       <span class="text-slate-400">Click any cell to edit that day</span>
     </div>
@@ -280,7 +284,7 @@ function renderStaffMatrixView(container, ctx) {
         <table class="w-full text-[11px] border-collapse">
           <thead>
             <tr class="bg-slate-50 border-b border-slate-200">
-              <th class="sticky-col-left bg-slate-50 px-3 py-2.5 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[155px]">Staff Member</th>
+              <th class="sticky-col-left bg-slate-50 px-3 py-2 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[145px]">Staff Member</th>
               ${dates.map(({ dateStr, dayNum, dow, dayName }) => {
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
@@ -292,12 +296,12 @@ function renderStaffMatrixView(container, ctx) {
                       ? "bg-indigo-50/60 text-indigo-700"
                       : "text-slate-600";
                 return `
-                  <th class="px-1 py-2 text-center border-r border-slate-200/70 min-w-[40px] ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
+                  <th class="px-1 py-1.5 text-center border-r border-slate-200/70 min-w-[36px] ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
                     <div class="text-[9px] uppercase font-semibold opacity-75">${dayName.slice(0, 2)}</div>
-                    <div class="font-mono font-bold text-xs ${isToday ? "underline" : ""}">${dayNum}</div>
+                    <div class="font-mono font-bold text-[11px] ${isToday ? "underline" : ""}">${dayNum}</div>
                   </th>`;
               }).join("")}
-              <th class="px-3 py-2 text-right font-bold text-slate-600 bg-slate-50 border-l border-slate-200 min-w-[70px]">Shifts</th>
+              <th class="px-2.5 py-1.5 text-right font-bold text-slate-600 bg-slate-50 border-l border-slate-200 min-w-[58px]">Shifts</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
@@ -329,8 +333,8 @@ function renderStaffMatrixView(container, ctx) {
                       : "bg-white";
 
                 return `
-                  <td data-matrix-day="${dateStr}" class="px-0.5 py-1.5 text-center border-r border-slate-100 cursor-pointer hover:bg-indigo-50/70 transition-colors ${cellBg}">
-                    <div class="flex flex-col items-center justify-center gap-0.5 min-h-[26px]">
+                  <td data-matrix-day="${dateStr}" class="px-0.5 py-1 text-center border-r border-slate-100 cursor-pointer hover:bg-indigo-50/70 transition-colors ${cellBg}">
+                    <div class="flex flex-col items-center justify-center gap-0.5 min-h-[22px]">
                       ${tags.join("")}
                     </div>
                   </td>`;
@@ -338,17 +342,17 @@ function renderStaffMatrixView(container, ctx) {
 
               return `
                 <tr class="hover:bg-slate-50/70">
-                  <td class="sticky-col-left bg-white px-3 py-2 border-r border-slate-200">
+                  <td class="sticky-col-left bg-white px-3 py-1.5 border-r border-slate-200">
                     <div class="flex items-center gap-2">
                       ${avatarBadge(staff.name, "xs")}
                       <div class="min-w-0">
-                        <div class="font-bold text-slate-800 truncate">${esc(staff.name)}</div>
-                        <div class="text-[10px] text-slate-400 truncate">${esc(staff.team)}</div>
+                        <div class="font-bold text-slate-800 truncate leading-tight">${esc(staff.name)}</div>
+                        <div class="text-[9px] text-slate-400 truncate leading-tight">${esc(staff.team)}</div>
                       </div>
                     </div>
                   </td>
                   ${cellsHtml}
-                  <td class="px-3 py-2 text-right font-mono font-bold text-slate-700 bg-slate-50/50 border-l border-slate-200">${shiftCount}</td>
+                  <td class="px-2.5 py-1.5 text-right font-mono font-bold text-slate-700 bg-slate-50/50 border-l border-slate-200">${shiftCount}</td>
                 </tr>`;
             }).join("")}
           </tbody>
@@ -363,16 +367,20 @@ function renderStaffMatrixView(container, ctx) {
 }
 
 /**
- * Unified Schedule & Roster Page: Calendar | Bulk Roster Grid | Staff Matrix
+ * Unified Schedule & Roster Page:
+ * - Default ("combined"): Staff Matrix on top + Compact Calendar directly underneath
+ * - "bulk": Full monthly Bulk Roster Grid spreadsheet editor
  */
 export function renderSchedulePage(container, ctx) {
-  const { state, showToast, getHKToday, onDataChanged, onOpenTimeOff } = ctx;
+  const { state, showToast, getHKToday, onDataChanged } = ctx;
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const canEdit = state.user.active === true;
   const myName = state.user.name;
 
-  if (!state.scheduleView) state.scheduleView = "calendar";
+  if (!state.scheduleView || state.scheduleView === "calendar" || state.scheduleView === "matrix") {
+    state.scheduleView = "combined";
+  }
   const activeView = state.scheduleView;
 
   const gcal = state.settings.gcal || {};
@@ -397,16 +405,13 @@ export function renderSchedulePage(container, ctx) {
         <button id="sched-today" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-semibold transition-colors">Today</button>
       </div>
 
-      <!-- View Mode Switcher -->
+      <!-- View Mode Switcher (Combined Matrix+Calendar vs Bulk Grid) -->
       <div class="segmented-control">
-        <button type="button" data-sched-view="calendar" class="segmented-btn ${activeView === "calendar" ? "is-active" : ""}">
-          ${icon("calendar", "w-3.5 h-3.5")}<span>Calendar</span>
+        <button type="button" data-sched-view="combined" class="segmented-btn ${activeView === "combined" ? "is-active" : ""}">
+          ${icon("calendar", "w-3.5 h-3.5")}<span>Matrix &amp; Calendar</span>
         </button>
         <button type="button" data-sched-view="bulk" class="segmented-btn ${activeView === "bulk" ? "is-active" : ""}">
           ${icon("table", "w-3.5 h-3.5")}<span>Bulk Grid</span>
-        </button>
-        <button type="button" data-sched-view="matrix" class="segmented-btn ${activeView === "matrix" ? "is-active" : ""}">
-          ${icon("users", "w-3.5 h-3.5")}<span>Staff Matrix</span>
         </button>
       </div>
 
@@ -544,14 +549,19 @@ export function renderSchedulePage(container, ctx) {
     onRegisterBulkTools: (api) => { bulkToolsApi = api; }
   };
 
-  if (activeView === "calendar") {
-    renderCalendarView(body, childCtx);
+  if (activeView === "combined") {
+    body.innerHTML = `
+      <div class="space-y-5">
+        <div id="sched-matrix-slot"></div>
+        <div id="sched-calendar-slot"></div>
+      </div>
+    `;
+    renderStaffMatrixView(document.getElementById("sched-matrix-slot"), childCtx);
+    renderCalendarView(document.getElementById("sched-calendar-slot"), childCtx);
   } else if (activeView === "bulk") {
     renderRosterBulkGrid(body, childCtx);
     document.getElementById("af-uat-prd")?.addEventListener("click", () => { closeMenus(); bulkToolsApi?.copyUatToPrd(); });
     document.getElementById("af-week1")?.addEventListener("click", () => { closeMenus(); bulkToolsApi?.copyWeek1ToRest(); });
     document.getElementById("af-autotag")?.addEventListener("click", () => { closeMenus(); bulkToolsApi?.autoTagMonthly(); });
-  } else if (activeView === "matrix") {
-    renderStaffMatrixView(body, childCtx);
   }
 }

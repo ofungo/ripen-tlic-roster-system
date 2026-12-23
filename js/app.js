@@ -1,5 +1,6 @@
 import {
-  collection, doc, getDocs, getDoc, setDoc, deleteDoc, serverTimestamp
+  collection, doc, getDocs, getDoc, setDoc, deleteDoc,
+  query, where, writeBatch, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
 import {
@@ -47,7 +48,7 @@ const state = {
   user: null,
   currentPage: "home",
   selectedMonth: getHKToday().slice(0, 7),
-  scheduleView: "calendar",
+  scheduleView: "combined",
   adminTab: "team",
   employees: [],
   shifts: [],
@@ -725,18 +726,54 @@ function renderAdminHub(container, ctx) {
   }
 }
 
-// --- Admin Tab 1: Team Members (with Live Balance + Add/Edit Drawer) ---
+// --- Admin Tab 1: Team Members (Supports Email-less Profiles + Seamless Email Linking) ---
+function isPendingEmail(email) {
+  return String(email || "").toLowerCase().endsWith("@unassigned.local");
+}
+
+function makePendingEmail(name) {
+  const slug = String(name || "staff").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "staff";
+  return `pending_${slug}@unassigned.local`;
+}
+
+async function migrateUserEmailReferences(oldEmail, newEmail, displayName) {
+  const [otSnap, availSnap] = await Promise.all([
+    getDocs(query(collection(db, "ot_records"), where("userEmail", "==", oldEmail))),
+    getDocs(query(collection(db, "availability"), where("userEmail", "==", oldEmail)))
+  ]);
+  const updates = [];
+  otSnap.forEach(d => updates.push({ ref: d.ref, data: { userEmail: newEmail, userName: displayName } }));
+  availSnap.forEach(d => updates.push({ ref: d.ref, data: { userEmail: newEmail, userName: displayName } }));
+
+  const CHUNK = 400;
+  for (let i = 0; i < updates.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const u of updates.slice(i, i + CHUNK)) {
+      batch.set(u.ref, u.data, { merge: true });
+    }
+    await batch.commit();
+  }
+  return updates.length;
+}
+
 function openEmployeeDrawer(emp, rootContainer, ctx) {
   const isEdit = Boolean(emp);
+  const wasPending = isEdit && (emp.emailPending || isPendingEmail(emp.email));
+  const emailEditable = !isEdit || wasPending;
+
   const bodyHtml = `
     <form id="drawer-emp-form" class="space-y-4 text-xs">
+      ${wasPending ? `
+        <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+          <b>No email linked yet.</b> Enter this member's real Google / login email below — all existing OT records &amp; leave notices will automatically transfer to the linked email.
+        </div>` : ""}
       <div>
         <label class="block font-semibold text-slate-600 mb-1">Unique Display Name *</label>
         <input name="name" required value="${esc(emp?.name || "")}" placeholder="e.g. Don" class="app-input text-xs py-2" />
       </div>
       <div>
-        <label class="block font-semibold text-slate-600 mb-1">Email (Google or Login Email) *</label>
-        <input name="email" type="email" required value="${esc(emp?.email || "")}" ${isEdit ? "readonly" : ""} placeholder="name@company.com" class="app-input text-xs py-2 ${isEdit ? "bg-slate-50 text-slate-500" : ""}" />
+        <label class="block font-semibold text-slate-600 mb-1">Email Address ${wasPending ? "(Supplement Real Email)" : "(Optional — can add later)"}</label>
+        <input name="email" type="email" value="${esc(wasPending ? "" : (emp?.email || ""))}" ${!emailEditable ? "readonly" : ""} placeholder="Leave blank to add later, or enter name@company.com" class="app-input text-xs py-2 ${!emailEditable ? "bg-slate-50 text-slate-500" : ""}" />
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
@@ -763,21 +800,21 @@ function openEmployeeDrawer(emp, rootContainer, ctx) {
         </div>
         <div>
           <label class="block font-semibold text-slate-600 mb-1">Temp Password (Optional)</label>
-          <input name="tempPassword" type="password" minlength="6" placeholder="Non-Google login only" class="app-input text-xs py-2" />
+          <input name="tempPassword" type="password" minlength="6" placeholder="Requires real email" class="app-input text-xs py-2" />
         </div>
       </div>
       <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer pt-1">
-        <input type="checkbox" name="active" ${emp?.active !== false ? "checked" : ""} class="rounded text-indigo-600" /> Active account (can sign in &amp; appear in roster)
+        <input type="checkbox" name="active" ${emp?.active !== false ? "checked" : ""} class="rounded text-indigo-600" /> Active profile (appears in roster &amp; reports)
       </label>
-      <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm">
-        ${isEdit ? "Update Team Member" : "Add Team Member"}
+      <button type="submit" id="btn-save-emp" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm">
+        ${wasPending ? "Save &amp; Link Email" : isEdit ? "Update Team Member" : "Add Team Member"}
       </button>
     </form>
   `;
 
   openDrawer({
     title: isEdit ? `Edit ${emp.name}` : "Add Team Member",
-    subtitle: "Display names must be unique across the roster",
+    subtitle: "Email is optional — you can create roster profiles first and link emails anytime",
     bodyHtml,
     maxWidth: "max-w-md",
     onMount: ({ close }) => {
@@ -785,19 +822,28 @@ function openEmployeeDrawer(emp, rootContainer, ctx) {
         e.preventDefault();
         const fd = new FormData(e.target);
         const name = fd.get("name").toString().trim();
-        const email = fd.get("email").toString().trim().toLowerCase();
+        const rawEmail = fd.get("email").toString().trim().toLowerCase();
         const tempPassword = fd.get("tempPassword").toString();
 
+        const oldEmail = emp?.email || "";
+        const targetEmail = rawEmail || (isEdit ? oldEmail : makePendingEmail(name));
+        const emailPending = isPendingEmail(targetEmail);
+
         const duplicate = state.employees.find(
-          u => u.email !== email && (u.name || "").trim().toLowerCase() === name.toLowerCase()
+          u => u.email !== oldEmail && u.email !== targetEmail && (u.name || "").trim().toLowerCase() === name.toLowerCase()
         );
         if (duplicate) {
-          return showToast(`Display name "${name}" is already used by ${duplicate.email}. Please use a unique name.`, "error");
+          return showToast(`Display name "${name}" is already used. Please use a unique name.`, "error");
         }
 
+        const btn = document.getElementById("btn-save-emp");
+        if (btn) { btn.disabled = true; btn.textContent = "Saving..."; }
+
         try {
-          await setDoc(doc(db, "users", email), {
-            name, email,
+          await setDoc(doc(db, "users", targetEmail), {
+            name,
+            email: targetEmail,
+            emailPending,
             team: fd.get("team"),
             role: fd.get("role"),
             openingBalanceHrs: parseFloat(fd.get("openingBalanceHrs") || "0"),
@@ -805,21 +851,32 @@ function openEmployeeDrawer(emp, rootContainer, ctx) {
             updatedAt: serverTimestamp()
           }, { merge: true });
 
-          if (tempPassword) {
+          // If linking a real email to an existing pending-email profile, migrate all references & remove placeholder doc
+          let migratedCount = 0;
+          if (isEdit && oldEmail && oldEmail !== targetEmail) {
+            migratedCount = await migrateUserEmailReferences(oldEmail, targetEmail, name);
+            await deleteDoc(doc(db, "users", oldEmail));
+          }
+
+          if (tempPassword && !emailPending) {
             try {
-              await adminCreateAuthAccount(email, tempPassword);
-              showToast(`Saved ${email} + created Email/Password login!`, "success");
+              await adminCreateAuthAccount(targetEmail, tempPassword);
+              showToast(`Saved ${name} + created Email/Password login!`, "success");
             } catch (authErr) {
               showToast(`Saved profile, but Auth note: ${authErr.code}`, "info");
             }
+          } else if (migratedCount > 0) {
+            showToast(`Linked ${targetEmail} for ${name} & transferred ${migratedCount} historical record(s)!`, "success");
           } else {
-            showToast(`Saved employee ${name}!`, "success");
+            showToast(emailPending ? `Saved ${name} (no email yet — link anytime).` : `Saved employee ${name}!`, "success");
           }
+
           close();
-          await loadMasterData();
+          await Promise.all([loadMasterData(), loadSelectedMonthData(), refreshOtData()]);
           renderAdminHub(rootContainer, ctx);
         } catch (err) {
           showToast(`Error: ${err.message}`, "error");
+          if (btn) { btn.disabled = false; btn.textContent = "Save"; }
         }
       });
     }
@@ -870,6 +927,7 @@ function renderAdminTeamTab(body, actionsEl, rootContainer, ctx) {
 
     document.getElementById("emp-tbody").innerHTML = list.map(e => {
       const bal = balances.get(e.email)?.balance ?? 0;
+      const pending = e.emailPending || isPendingEmail(e.email);
       const roleColor = e.role === "admin" ? "bg-indigo-50 text-indigo-700" : e.role === "approver" ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-600";
       return `
         <tr class="hover:bg-slate-50/80 transition-colors">
@@ -878,7 +936,9 @@ function renderAdminTeamTab(body, actionsEl, rootContainer, ctx) {
               ${avatarBadge(e.name, "sm")}
               <div>
                 <div class="font-bold text-slate-900">${esc(e.name)}</div>
-                <div class="text-[11px] text-slate-500">${esc(e.email)}</div>
+                ${pending
+                  ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold mt-0.5">No email linked yet</span>`
+                  : `<div class="text-[11px] text-slate-500">${esc(e.email)}</div>`}
               </div>
             </div>
           </td>
@@ -892,7 +952,7 @@ function renderAdminTeamTab(body, actionsEl, rootContainer, ctx) {
           </td>
           ${isAdmin ? `
           <td class="px-4 py-3 text-right whitespace-nowrap space-x-2">
-            <button data-edit-emp="${esc(e.email)}" class="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-indigo-50 hover:text-indigo-700 font-semibold transition-colors">Edit</button>
+            <button data-edit-emp="${esc(e.email)}" class="px-2.5 py-1 rounded-lg border ${pending ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100" : "border-slate-200 hover:bg-indigo-50 hover:text-indigo-700"} font-semibold transition-colors">${pending ? "Link Email" : "Edit"}</button>
             ${e.email !== state.user.email ? `<button data-del-emp="${esc(e.email)}" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors" title="Delete">${icon("trash", "w-3.5 h-3.5")}</button>` : ""}
           </td>` : ""}
         </tr>`;

@@ -2,8 +2,8 @@ import { esc, getMonthDates, getUnavailableForDate, detectConflicts } from "./ro
 import { icon, avatarBadge } from "./icons.js";
 
 /**
- * Renders the Visual Calendar View (Desktop 7-column Grid + Mobile Daily Agenda Cards)
- * inside the unified Schedule workspace.
+ * Renders the Compact Visual Calendar View (Desktop 7-column Grid + Mobile Daily Agenda Cards)
+ * designed to sit comfortably beneath the Staff Matrix inside the unified Schedule workspace.
  */
 export function renderCalendarView(container, ctx) {
   const { state, getHKToday, onOpenDayInspector } = ctx;
@@ -28,7 +28,7 @@ export function renderCalendarView(container, ctx) {
 
   const desktopCells = [];
   for (let i = 0; i < firstDow; i++) {
-    desktopCells.push(`<div class="bg-slate-50/70 border-b border-r border-slate-200/80 min-h-[124px]"></div>`);
+    desktopCells.push(`<div class="bg-slate-50/70 border-b border-r border-slate-200/80 min-h-[82px]"></div>`);
   }
 
   const mobileCards = [];
@@ -57,65 +57,64 @@ export function renderCalendarView(container, ctx) {
 
     const pills = [];
     if (ph) {
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md bg-rose-100/90 text-rose-800 text-[10px] font-semibold truncate" title="${esc(ph.nameEn)}">HK PH · ${esc(ph.nameEn)}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded bg-rose-100/90 text-rose-800 text-[10px] leading-tight font-semibold truncate" title="${esc(ph.nameEn)}">HK PH · ${esc(ph.nameEn)}</div>`);
     }
     if (special) {
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-semibold truncate">★ ${esc(special.nameTc || special.nameEn)}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] leading-tight font-semibold truncate">★ ${esc(special.nameTc || special.nameEn)}</div>`);
     }
     if (f.showUat && row.uatPrimary) {
       const mine = row.uatPrimary === myName || row.uatBackup === myName;
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md ${mine ? "bg-sky-600 text-white shadow-xs" : "bg-sky-50 text-sky-900 border border-sky-200/80"} text-[10px] truncate font-medium"><span class="font-bold">UAT</span> ${esc(row.uatPrimary)}${row.uatBackup ? ` / ${esc(row.uatBackup)}` : ""}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded ${mine ? "bg-sky-600 text-white" : "bg-sky-50 text-sky-900 border border-sky-200/80"} text-[10px] leading-tight truncate font-medium"><span class="font-bold">UAT</span> ${esc(row.uatPrimary)}${row.uatBackup ? ` / ${esc(row.uatBackup)}` : ""}</div>`);
     }
     if (f.showPrd && row.prdPrimary) {
       const mine = row.prdPrimary === myName || row.prdBackup === myName;
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md ${mine ? "bg-indigo-600 text-white shadow-xs" : "bg-indigo-50 text-indigo-900 border border-indigo-200/80"} text-[10px] truncate font-medium"><span class="font-bold">PRD</span> ${esc(row.prdPrimary)}${row.prdBackup ? ` / ${esc(row.prdBackup)}` : ""}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded ${mine ? "bg-indigo-600 text-white" : "bg-indigo-50 text-indigo-900 border border-indigo-200/80"} text-[10px] leading-tight truncate font-medium"><span class="font-bold">PRD</span> ${esc(row.prdPrimary)}${row.prdBackup ? ` / ${esc(row.prdBackup)}` : ""}</div>`);
     }
     if (f.showLeave && unavail.length) {
       for (const u of unavail) {
         const style = u.isOtClaim
           ? "bg-emerald-50 border-emerald-200 text-emerald-800"
           : "bg-amber-50 border-amber-200 text-amber-800";
-        pills.push(`<div class="px-1.5 py-0.5 rounded-md border ${style} text-[10px] truncate">${u.isOtClaim ? "Comp-Off:" : "Off:"} ${esc(u.userName)}${u.isOtClaim && u.note ? ` (${esc(u.note)})` : ""}</div>`);
+        pills.push(`<div class="px-1.5 py-0.5 rounded border ${style} text-[10px] leading-tight truncate">${u.isOtClaim ? "CO:" : "Off:"} ${esc(u.userName)}${u.isOtClaim && u.note ? ` (${esc(u.note)})` : ""}</div>`);
       }
     }
     if (f.showRemarks && row.remarks) {
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md bg-orange-50 border border-orange-200/80 text-orange-800 text-[10px] truncate" title="${esc(row.remarks)}">${esc(row.remarks)}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200/80 text-orange-800 text-[10px] leading-tight truncate" title="${esc(row.remarks)}">${esc(row.remarks)}</div>`);
     }
     if (f.showRemarks && dayOt.length) {
-      pills.push(`<div class="px-1.5 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-violet-800 text-[10px] truncate font-mono">OT ${dayOt.map(o => `${esc(o.userName)} +${o.hours}h`).join(", ")}</div>`);
+      pills.push(`<div class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-800 text-[10px] leading-tight truncate font-mono">OT ${dayOt.map(o => `${esc(o.userName)} +${o.hours}h`).join(", ")}</div>`);
     }
 
     desktopCells.push(`
-      <div data-cal-day="${dateStr}" class="${bg} ${dimmed ? "opacity-30" : ""} ${isToday ? "ring-2 ring-inset ring-emerald-500/80" : ""} border-b border-r border-slate-200/80 min-h-[124px] p-2 cursor-pointer hover:bg-indigo-50/40 transition-colors flex flex-col gap-1.5 group">
+      <div data-cal-day="${dateStr}" class="${bg} ${dimmed ? "opacity-30" : ""} ${isToday ? "ring-2 ring-inset ring-emerald-500/80" : ""} border-b border-r border-slate-200/80 min-h-[82px] p-1.5 cursor-pointer hover:bg-indigo-50/40 transition-colors flex flex-col gap-1 group">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold font-mono ${isToday ? "bg-emerald-600 text-white w-6 h-6 rounded-full inline-flex items-center justify-center shadow-xs" : dow === 0 || ph ? "text-rose-600" : dow === 6 ? "text-indigo-600" : "text-slate-700"}">${dayNum}</span>
+          <span class="text-[11px] font-bold font-mono ${isToday ? "bg-emerald-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center" : dow === 0 || ph ? "text-rose-600" : dow === 6 ? "text-indigo-600" : "text-slate-700"}">${dayNum}</span>
           <div class="flex items-center gap-1">
-            ${warnings.length ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold" title="${esc(warnings.join("; "))}">${icon("alert", "w-3 h-3")}${warnings.length}</span>` : ""}
+            ${warnings.length ? `<span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold" title="${esc(warnings.join("; "))}">${icon("alert", "w-2.5 h-2.5")}${warnings.length}</span>` : ""}
             <span class="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-indigo-600 transition-opacity">Edit</span>
           </div>
         </div>
-        <div class="space-y-1 overflow-hidden">${pills.join("")}</div>
+        <div class="space-y-0.5 overflow-hidden">${pills.join("")}</div>
       </div>
     `);
 
-    // Mobile agenda card (skip empty dimmed days when My Shifts Only is checked)
     if (!(f.myOnly && !involvesMe && !ph)) {
       const hasAny = pills.length > 0 || row.officeDuty;
       mobileCards.push(`
-        <div data-cal-day="${dateStr}" class="app-card p-3.5 cursor-pointer active:scale-[0.99] transition-transform ${isToday ? "ring-2 ring-emerald-500/70" : ""} ${ph ? "bg-rose-50/40" : ""}">
-          <div class="flex items-center justify-between gap-2 mb-2">
+        <div data-cal-day="${dateStr}" class="app-card p-3 cursor-pointer active:scale-[0.99] transition-transform ${isToday ? "ring-2 ring-emerald-500/70" : ""} ${ph ? "bg-rose-50/40" : ""}">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
             <div class="flex items-center gap-2">
-              <span class="font-mono text-sm font-bold ${isToday ? "text-emerald-700" : dow === 0 || ph ? "text-rose-600" : "text-slate-900"}">${dateStr}</span>
-              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold ${dow === 0 ? "bg-rose-100 text-rose-700" : dow === 6 ? "bg-indigo-100 text-indigo-700" : "bg-slate-100 text-slate-600"}">${dayName}</span>
-              ${isToday ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-bold">TODAY</span>` : ""}
+              <span class="font-mono text-xs font-bold ${isToday ? "text-emerald-700" : dow === 0 || ph ? "text-rose-600" : "text-slate-900"}">${dateStr}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${dow === 0 ? "bg-rose-100 text-rose-700" : dow === 6 ? "bg-indigo-100 text-indigo-700" : "bg-slate-100 text-slate-600"}">${dayName}</span>
+              ${isToday ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">TODAY</span>` : ""}
             </div>
             <div class="flex items-center gap-1.5">
               ${warnings.length ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">${warnings.length} alert</span>` : ""}
-              <span class="text-slate-400">${icon("chevronRight", "w-4 h-4")}</span>
+              <span class="text-slate-400">${icon("chevronRight", "w-3.5 h-3.5")}</span>
             </div>
           </div>
           ${hasAny
-            ? `<div class="space-y-1.5">${pills.join("")}${row.officeDuty ? `<div class="text-[11px] text-slate-500 flex items-center gap-1.5">${avatarBadge(row.officeDuty.split("/")[0].trim(), "xs")}<span>Office: ${esc(row.officeDuty)}</span></div>` : ""}</div>`
+            ? `<div class="space-y-1">${pills.join("")}${row.officeDuty ? `<div class="text-[11px] text-slate-500 flex items-center gap-1.5">${avatarBadge(row.officeDuty.split("/")[0].trim(), "xs")}<span>Office: ${esc(row.officeDuty)}</span></div>` : ""}</div>`
             : `<div class="text-xs text-slate-400">No shifts scheduled — tap to assign</div>`}
         </div>
       `);
@@ -131,31 +130,37 @@ export function renderCalendarView(container, ctx) {
   ];
 
   container.innerHTML = `
-    <!-- Quick Toggle Filter Chips -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <div class="flex flex-wrap items-center gap-1.5">
-        ${filterChips.map(c => {
-          const on = Boolean(f[c.key]);
-          return `
-            <button type="button" data-cal-chip="${c.key}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all ${on ? c.activeCls : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"}">
-              ${on ? icon("check", "w-3 h-3") : ""}
-              <span>${c.label}</span>
-            </button>`;
-        }).join("")}
+    <!-- Section Header & Compact Filter Chips -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1.5 mr-1">
+          <span class="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("calendar", "w-3.5 h-3.5")}</span>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Monthly Calendar</h3>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${filterChips.map(c => {
+            const on = Boolean(f[c.key]);
+            return `
+              <button type="button" data-cal-chip="${c.key}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${on ? c.activeCls : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"}">
+                ${on ? icon("check", "w-3 h-3") : ""}
+                <span>${c.label}</span>
+              </button>`;
+          }).join("")}
+        </div>
       </div>
-      <span class="text-xs text-slate-400 hidden sm:inline">Click any day to edit shifts, mark leave, or log OT</span>
+      <span class="text-[11px] text-slate-400 hidden sm:inline">Click any day to edit shifts, mark leave, or log OT</span>
     </div>
 
-    <!-- Desktop 7-Column Calendar Grid -->
+    <!-- Desktop Compact 7-Column Calendar Grid -->
     <div class="hidden md:block app-card overflow-hidden">
-      <div class="grid grid-cols-7 bg-slate-50/90 border-b border-slate-200 text-center text-xs font-bold text-slate-600">
-        <div class="py-2.5 text-rose-600">Sun</div>
-        <div class="py-2.5">Mon</div>
-        <div class="py-2.5">Tue</div>
-        <div class="py-2.5">Wed</div>
-        <div class="py-2.5">Thu</div>
-        <div class="py-2.5">Fri</div>
-        <div class="py-2.5 text-indigo-600">Sat</div>
+      <div class="grid grid-cols-7 bg-slate-50/90 border-b border-slate-200 text-center text-[11px] font-bold text-slate-600">
+        <div class="py-1.5 text-rose-600">Sun</div>
+        <div class="py-1.5">Mon</div>
+        <div class="py-1.5">Tue</div>
+        <div class="py-1.5">Wed</div>
+        <div class="py-1.5">Thu</div>
+        <div class="py-1.5">Fri</div>
+        <div class="py-1.5 text-indigo-600">Sat</div>
       </div>
       <div class="grid grid-cols-7 border-l border-slate-200/80">
         ${desktopCells.join("")}
@@ -163,7 +168,7 @@ export function renderCalendarView(container, ctx) {
     </div>
 
     <!-- Mobile Responsive Agenda View -->
-    <div class="md:hidden space-y-2.5">
+    <div class="md:hidden space-y-2">
       ${mobileCards.length ? mobileCards.join("") : `<div class="app-card p-6 text-center text-xs text-slate-400">No matching shifts found for this filter.</div>`}
     </div>
   `;

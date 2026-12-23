@@ -726,7 +726,7 @@ export function openTimeOffDrawer(ctx, opts = {}) {
           <label class="block font-semibold text-slate-600 mb-1">Staff Member</label>
           ${isApprover
             ? `<select name="userEmail" class="app-input text-xs py-2">
-                ${activeStaff.map(e => `<option value="${esc(e.email)}" ${e.email === state.user.email ? "selected" : ""}>${esc(e.name)} (${esc(e.email)})</option>`).join("")}
+                ${activeStaff.map(e => `<option value="${esc(e.email)}" ${e.email === state.user.email ? "selected" : ""}>${esc(e.name)}${e.emailPending || String(e.email).endsWith("@unassigned.local") ? " (No email yet)" : ` (${esc(e.email)})`}</option>`).join("")}
               </select>`
             : `<input type="hidden" name="userEmail" value="${esc(state.user.email)}" />
                <input type="text" disabled value="${esc(state.user.name)}" class="app-input text-xs py-2" />`}
