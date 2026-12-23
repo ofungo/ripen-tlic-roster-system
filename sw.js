@@ -1,5 +1,5 @@
-const CACHE_NAME = "ripen-tlic-roster-v5";
-const CORE_ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg"];
+const CACHE_NAME = "ripen-tlic-roster-v6";
+const CORE_ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
