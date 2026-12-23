@@ -225,10 +225,10 @@ export async function renderMigrationAndAuditSection(container, ctx) {
   container.innerHTML = `
     ${isAdmin ? `
     <!-- Legacy Excel Migration Tool -->
-    <div class="bg-white rounded-xl border border-slate-200 p-6 mt-6">
+    <div class="app-card p-6 mb-6">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h3 class="font-bold text-slate-800">Legacy Excel Migration (Sep–Dec 2026 Cutover)</h3>
-        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[11px] font-semibold">100% Client-Side · Idempotent</span>
+        <h3 class="font-bold text-slate-900 text-sm">Legacy Excel Migration (Cutover Utility)</h3>
+        <span class="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">100% Client-Side · Idempotent</span>
       </div>
       <p class="text-xs text-slate-500 mb-4">
         Select your existing <b>TWS Roster .xlsx</b> file to preview and migrate directly into Firestore.
@@ -236,28 +236,36 @@ export async function renderMigrationAndAuditSection(container, ctx) {
       </p>
 
       <input id="excel-file-input" type="file" accept=".xlsx,.xls"
-        class="block w-full text-xs text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 mb-4" />
+        class="block w-full text-xs text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 mb-4 cursor-pointer" />
 
       <div id="migration-preview" class="hidden space-y-4"></div>
     </div>` : ""}
 
     <!-- Audit Log Viewer -->
-    <div class="bg-white rounded-xl border border-slate-200 p-6 mt-6">
+    <div class="app-card p-6">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
-          <h3 class="font-bold text-slate-800">System Audit Log</h3>
+          <h3 class="font-bold text-slate-900 text-sm">System Audit Log</h3>
           <p class="text-xs text-slate-500">Latest ${auditLogs.length} immutable actions recorded in Firestore</p>
         </div>
-        <input id="audit-search" type="text" placeholder="Filter by staff, action, or date..." class="border rounded-lg px-3 py-1.5 text-xs w-64" />
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="audit-action-filter" class="border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs bg-white">
+            <option value="ALL">All Actions</option>
+            <option value="ROSTER">Roster / Calendar</option>
+            <option value="OT_">OT &amp; Claims</option>
+            <option value="LEGACY">Excel Migration</option>
+          </select>
+          <input id="audit-search" type="text" placeholder="Filter by staff, action, or date..." class="border border-slate-200 rounded-xl px-3 py-1.5 text-xs w-56 sm:w-64 focus:outline-none focus:border-indigo-500" />
+        </div>
       </div>
-      <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-100 rounded-lg">
+      <div class="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-100 rounded-xl">
         <table class="w-full text-xs text-left min-w-[650px]">
-          <thead class="bg-slate-50 text-slate-600 border-b sticky top-0">
+          <thead class="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
             <tr>
-              <th class="px-3 py-2">Time (HKT)</th>
-              <th class="px-3 py-2">Actor</th>
-              <th class="px-3 py-2">Action</th>
-              <th class="px-3 py-2">Details</th>
+              <th class="px-3.5 py-2.5 font-bold">Time (HKT)</th>
+              <th class="px-3.5 py-2.5 font-bold">Actor</th>
+              <th class="px-3.5 py-2.5 font-bold">Action</th>
+              <th class="px-3.5 py-2.5 font-bold">Details</th>
             </tr>
           </thead>
           <tbody id="audit-tbody" class="divide-y divide-slate-100"></tbody>
@@ -266,28 +274,35 @@ export async function renderMigrationAndAuditSection(container, ctx) {
     </div>
   `;
 
-  // Render Audit Log table with search filter
-  function renderAuditRows(filterText = "") {
-    const q = filterText.trim().toLowerCase();
-    const list = q
-      ? auditLogs.filter(a =>
-          `${a.actorName} ${a.actorEmail} ${a.action} ${a.details}`.toLowerCase().includes(q)
-        )
-      : auditLogs;
+  // Render Audit Log table with search + action filter
+  function renderAuditRows() {
+    const q = (document.getElementById("audit-search")?.value || "").trim().toLowerCase();
+    const act = document.getElementById("audit-action-filter")?.value || "ALL";
+    const list = auditLogs.filter(a => {
+      if (act !== "ALL") {
+        const ac = String(a.action || "");
+        if (act === "ROSTER" && !ac.includes("ROSTER") && !ac.includes("CALENDAR")) return false;
+        if (act === "OT_" && !ac.startsWith("OT_")) return false;
+        if (act === "LEGACY" && !ac.startsWith("LEGACY")) return false;
+      }
+      if (q && !`${a.actorName} ${a.actorEmail} ${a.action} ${a.details}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
 
     document.getElementById("audit-tbody").innerHTML = list.length === 0
-      ? `<tr><td colspan="4" class="px-4 py-6 text-center text-slate-400">No audit log entries found.</td></tr>`
+      ? `<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400">No audit log entries match your filter.</td></tr>`
       : list.map(a => `
-        <tr class="hover:bg-slate-50">
-          <td class="px-3 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap">${fmtTs(a.timestamp)}</td>
-          <td class="px-3 py-2 font-medium text-slate-800 whitespace-nowrap">${esc(a.actorName || a.actorEmail || "-")}</td>
-          <td class="px-3 py-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-[10px] font-semibold text-slate-700">${esc(a.action)}</span></td>
-          <td class="px-3 py-2 text-slate-600">${esc(a.details || "")}</td>
+        <tr class="hover:bg-slate-50/80 transition-colors">
+          <td class="px-3.5 py-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">${fmtTs(a.timestamp)}</td>
+          <td class="px-3.5 py-2.5 font-semibold text-slate-800 whitespace-nowrap">${esc(a.actorName || a.actorEmail || "-")}</td>
+          <td class="px-3.5 py-2.5 whitespace-nowrap"><span class="px-2 py-0.5 rounded-md bg-slate-100 font-mono text-[10px] font-semibold text-slate-700">${esc(a.action)}</span></td>
+          <td class="px-3.5 py-2.5 text-slate-600">${esc(a.details || "")}</td>
         </tr>
       `).join("");
   }
   renderAuditRows();
-  document.getElementById("audit-search").addEventListener("input", (e) => renderAuditRows(e.target.value));
+  document.getElementById("audit-search").addEventListener("input", renderAuditRows);
+  document.getElementById("audit-action-filter").addEventListener("change", renderAuditRows);
 
   // Wire Legacy Excel File Upload & Preview
   const fileInput = document.getElementById("excel-file-input");

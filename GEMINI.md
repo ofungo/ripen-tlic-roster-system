@@ -15,21 +15,24 @@
 - **Never** commit secrets, API tokens, webhook URLs, OAuth client IDs, or personal/staff email addresses to this public repository.
 
 ## File Map
-- `index.html` — Application shell, CDN scripts, PWA install handler, and service worker registration
+- `index.html` — Application shell, Google Fonts, Tailwind CDN, mobile bottom nav, global quick-action bar, early PWA install handler, and service worker registration
+- `css/styles.css` — Custom design system tokens, hero banner, elevated cards, slide-over drawers, and print/mobile styles
 - `manifest.json` — PWA Web App Manifest
 - `sw.js` — Service worker (network-first cache strategy, bypassing Firebase/Google/Apps Script hosts)
 - `icon-192.png` — 192x192 PWA app icon
 - `icon-512.png` — 512x512 PWA app icon
 - `.github/workflows/update-hk-holidays.yml` — Scheduled workflow to refresh Hong Kong public holidays data
 - `data/hk-holidays.json` — Cached Hong Kong public holidays dataset
+- `js/icons.js` — Inline SVG icon library, deterministic staff avatar badges, slide-over drawer controller, and custom confirm/reject modals
 - `js/auth.js` — Authentication helpers (Google Sign-In, Email/Password, auth state observer)
-- `js/roster.js` — Monthly shift roster and staff availability/leave management
-- `js/calendar.js` — Calendar view with HK holidays, shifts, and leave overlays
-- `js/ot.js` — Overtime earning, comp-off claims, approval workflow, and balance calculations
-- `js/reports.js` — Analytics charts and Excel/print reporting
-- `js/migration.js` — Legacy Excel migration and audit log viewer
+- `js/schedule.js` — Unified Schedule & Roster workspace (Calendar, Bulk Grid, Staff Matrix, Day Inspector drawer, and Calendar Sync menu)
+- `js/roster.js` — Monthly shift roster utilities, conflict detection, and bulk roster grid editor
+- `js/calendar.js` — Visual calendar grid (desktop) and daily agenda cards (mobile) with HK holidays, shifts, and leave overlays
+- `js/ot.js` — Overtime wallet, 1-click Roster-to-OT detector, Log OT & unified Time Off drawers, approval workflow, and balance calculations
+- `js/reports.js` — Analytics charts, shift fairness analytics, and Excel/CSV/print reporting
+- `js/migration.js` — Legacy Excel migration and searchable audit log viewer
 - `js/gcal.js` — Google Calendar sync helpers (Shared Calendar webhook & personal OAuth sync)
-- `js/app.js` — Main application state, routing, dashboard, employees, shifts, and settings views
+- `js/app.js` — Main application state, 5-workspace router, Home Command Center, and consolidated Team & Admin hub
 
 ## Business Rules
 - **Time Zone:** HKT (`Asia/Hong_Kong`).
