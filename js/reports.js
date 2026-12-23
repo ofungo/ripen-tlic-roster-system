@@ -2,8 +2,9 @@ import {
   collection, getDocs, query, where
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
-import { esc, shiftMonth } from "./roster.js";
+import { esc, shiftMonth, getMonthDates } from "./roster.js";
 import { computeBalances } from "./ot.js";
+import { getOperatorPolicy, getOperatorProfiles, computeOperatorMonthStats } from "./operators.js";
 import { icon, avatarBadge } from "./icons.js";
 
 let activeCharts = [];
@@ -303,8 +304,100 @@ export async function renderReportsPage(container, ctx) {
       </div>
     </div>
 
-    <!-- Shift Fairness Analytics Table -->
-    <div class="app-card overflow-hidden print-break">
+      <!-- Operator Workload & Target Summary (OP1 / OP2 / OP3) -->
+      ${(() => {
+        const opPolicy = getOperatorPolicy(state.settings);
+        const operators = getOperatorProfiles(state);
+        const rangeMap = {};
+        for (const r of rosterRange) rangeMap[r.date || r.id] = r;
+
+        // Collect all months from startMonth..endMonth
+        const months = [];
+        let mCur = ui.startMonth;
+        let guard = 0;
+        while (mCur <= ui.endMonth && guard < 24) {
+          months.push(mCur);
+          mCur = shiftMonth(mCur, 1);
+          guard++;
+        }
+
+        const aggByOp = new Map(operators.map(o => [o.name, {
+          name: o.name, isSubstitute: o.isSubstitute, workDays: 0, phDays: 0, shiftHrs: 0, phHrs: 0,
+          totalHrs: 0, weeklyOt: 0, activeMonths: 0, mix: { D1: 0, D2: 0, S3: 0, S4: 0, PH: 0, OFF: 0 }
+        }]));
+
+        for (const ym of months) {
+          const st = computeOperatorMonthStats(getMonthDates(ym), rangeMap, operators, opPolicy, state.holidays);
+          for (const op of st.opStats) {
+            const a = aggByOp.get(op.name);
+            if (!a) continue;
+            if (op.workDays > 0 || op.phDays > 0) a.activeMonths++;
+            a.workDays += op.workDays;
+            a.phDays += op.phDays;
+            a.shiftHrs += op.shiftHrs;
+            a.phHrs += op.phHrs;
+            a.totalHrs += op.totalHrs;
+            a.weeklyOt += op.totalWeeklyOt;
+            for (const k of Object.keys(a.mix)) a.mix[k] += (op.mix[k] || 0);
+          }
+        }
+        window.__lastOpWorkloadRows = [...aggByOp.values()];
+        const hasAnyOp = window.__lastOpWorkloadRows.some(r => r.workDays > 0 || r.phDays > 0);
+        if (!hasAnyOp) return "";
+
+        return `
+        <div class="app-card overflow-hidden mb-6 print-break">
+          <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-slate-900 text-sm">Operator Workload &amp; Target Summary (${esc(ui.startMonth)} → ${esc(ui.endMonth)})</h3>
+              <p class="text-[11px] text-slate-400">Baseline: ${opPolicy.weeklyTargetHrs}h/wk · ${opPolicy.monthlyTargetHrs}h/mo · PH Credit @ ${opPolicy.phCreditHrs}h</p>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left min-w-[760px]">
+              <thead class="bg-slate-50/90 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3 font-bold">Operator</th>
+                  <th class="px-3 py-3 text-right font-bold">Work Days</th>
+                  <th class="px-3 py-3 text-right font-bold">PH Days</th>
+                  <th class="px-3 py-3 text-right font-bold">Shift Hrs</th>
+                  <th class="px-3 py-3 text-right font-bold">PH Credit</th>
+                  <th class="px-3 py-3 text-right font-bold text-indigo-700">Total Hrs</th>
+                  <th class="px-3 py-3 text-right font-bold">Target</th>
+                  <th class="px-3 py-3 text-right font-bold">Weekly OT (&gt;${opPolicy.weeklyTargetHrs}h)</th>
+                  <th class="px-4 py-3 text-right font-bold">Shift Mix (D1/D2/S3/S4)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${window.__lastOpWorkloadRows.map(o => {
+                  const target = o.isSubstitute ? null : opPolicy.monthlyTargetHrs * Math.max(1, o.activeMonths);
+                  return `
+                    <tr class="hover:bg-slate-50/80 transition-colors">
+                      <td class="px-4 py-3">
+                        <div class="flex items-center gap-2">
+                          ${avatarBadge(o.name, "xs")}
+                          <span class="font-bold text-slate-900">${esc(o.name)}</span>
+                          <span class="text-[10px] text-slate-400">${o.isSubstitute ? "Substitute" : "Active"}</span>
+                        </div>
+                      </td>
+                      <td class="px-3 py-3 text-right font-mono">${o.workDays}</td>
+                      <td class="px-3 py-3 text-right font-mono text-rose-600">${o.phDays}</td>
+                      <td class="px-3 py-3 text-right font-mono">${o.shiftHrs}h</td>
+                      <td class="px-3 py-3 text-right font-mono text-slate-500">${o.phHrs}h</td>
+                      <td class="px-3 py-3 text-right font-mono font-extrabold text-indigo-700">${o.totalHrs}h</td>
+                      <td class="px-3 py-3 text-right font-mono text-slate-500">${target === null ? "—" : `${target}h`}</td>
+                      <td class="px-3 py-3 text-right font-mono font-bold ${o.weeklyOt > 0 ? "text-rose-600" : "text-emerald-600"}">${o.isSubstitute ? "—" : o.weeklyOt > 0 ? `+${o.weeklyOt}h` : "0h"}</td>
+                      <td class="px-4 py-3 text-right font-mono text-[11px] text-slate-600">${o.mix.D1} / ${o.mix.D2} / ${o.mix.S3} / ${o.mix.S4}</td>
+                    </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+      })()}
+
+      <!-- Shift Fairness Analytics Table -->
+      <div class="app-card overflow-hidden print-break">
       <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
         <h3 class="font-bold text-slate-900 text-sm">Shift Fairness Analytics (${esc(ui.startMonth)} → ${esc(ui.endMonth)})</h3>
         <span class="text-xs text-slate-400">${rosterRange.length} rostered day(s) analyzed</span>
@@ -358,11 +451,16 @@ export async function renderReportsPage(container, ctx) {
     </div>
   `;
 
-  // Render Charts (Chart.js 4.4.4)
+  // Render Charts (Chart.js 4.4.4 with Dark Mode adaptation)
   destroyCharts();
   if (window.Chart) {
+    const isDark = document.documentElement.classList.contains("dark");
+    const gridClr = isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.06)";
+    const textClr = isDark ? "#cbd5e1" : "#64748b";
+    const donutBorder = isDark ? "#111827" : "#ffffff";
+
     window.Chart.defaults.font.family = '"Plus Jakarta Sans", system-ui, sans-serif';
-    window.Chart.defaults.color = "#64748b";
+    window.Chart.defaults.color = textClr;
     const palette = ["#4f46e5", "#0284c7", "#10b981", "#f59e0b", "#f43f5e", "#8b5cf6", "#06b6d4", "#ec4899", "#64748b"];
 
     if (Object.keys(catTotals).length) {
@@ -370,9 +468,9 @@ export async function renderReportsPage(container, ctx) {
         type: "doughnut",
         data: {
           labels: Object.keys(catTotals),
-          datasets: [{ data: Object.values(catTotals), backgroundColor: palette, borderWidth: 2, borderColor: "#ffffff" }]
+          datasets: [{ data: Object.values(catTotals), backgroundColor: palette, borderWidth: 2, borderColor: donutBorder }]
         },
-        options: { cutout: "64%", responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { boxWidth: 10, padding: 12, font: { size: 11 } } } } }
+        options: { cutout: "64%", responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom", labels: { color: textClr, boxWidth: 10, padding: 12, font: { size: 11 } } } } }
       }));
     }
 
@@ -389,10 +487,10 @@ export async function renderReportsPage(container, ctx) {
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { position: "bottom", labels: { boxWidth: 10, padding: 12, font: { size: 11 } } } },
+          plugins: { legend: { position: "bottom", labels: { color: textClr, boxWidth: 10, padding: 12, font: { size: 11 } } } },
           scales: {
-            x: { grid: { display: false } },
-            y: { beginAtZero: true, grid: { color: "rgba(15,23,42,0.06)" } }
+            x: { ticks: { color: textClr }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: textClr }, grid: { color: gridClr } }
           }
         }
       }));
@@ -417,8 +515,8 @@ export async function renderReportsPage(container, ctx) {
           maintainAspectRatio: false,
           plugins: { legend: { display: false } },
           scales: {
-            x: { beginAtZero: true, grid: { color: "rgba(15,23,42,0.06)" } },
-            y: { grid: { display: false } }
+            x: { beginAtZero: true, ticks: { color: textClr }, grid: { color: gridClr } },
+            y: { ticks: { color: textClr }, grid: { display: false } }
           }
         }
       }));
@@ -489,6 +587,16 @@ export async function renderReportsPage(container, ctx) {
     })));
     window.XLSX.utils.book_append_sheet(wb, wsLedger, "OT Ledger");
 
+    if (window.__lastOpWorkloadRows?.length) {
+      const wsOp = window.XLSX.utils.json_to_sheet(window.__lastOpWorkloadRows.map(o => ({
+        Operator: o.name, Role: o.isSubstitute ? "Substitute" : "Active",
+        "Work Days": o.workDays, "PH Days": o.phDays, "Shift Hrs": o.shiftHrs,
+        "PH Credit Hrs": o.phHrs, "Total Hrs": o.totalHrs, "Weekly OT (>54h)": o.weeklyOt,
+        D1: o.mix.D1, D2: o.mix.D2, S3: o.mix.S3, S4: o.mix.S4, PH: o.mix.PH, OFF: o.mix.OFF
+      })));
+      window.XLSX.utils.book_append_sheet(wb, wsOp, "Operator Workload");
+    }
+
     const wsFair = window.XLSX.utils.json_to_sheet(fairnessRows.map(f => ({
       Staff: f.name, "UAT Primary": f.uatPri, "UAT Backup": f.uatBak,
       "PROD Primary": f.prdPri, "PROD Backup": f.prdBak,
@@ -504,6 +612,6 @@ export async function renderReportsPage(container, ctx) {
     window.XLSX.utils.book_append_sheet(wb, wsRoster, "Roster Schedule");
 
     window.XLSX.writeFile(wb, `TWS_Roster_OT_Report_${ui.startMonth}_to_${ui.endMonth}.xlsx`);
-    showToast("4-sheet Excel report downloaded!", "success");
+    showToast("Excel report downloaded!", "success");
   });
 }

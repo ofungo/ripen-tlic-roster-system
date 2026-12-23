@@ -686,20 +686,32 @@ export function openTimeOffDrawer(ctx, opts = {}) {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-semibold text-slate-600 mb-1">Duration per Day</label>
-            <select id="co-daytype" name="dayType" class="app-input text-xs py-2">
-              <option value="FULL">Full Day (${fullDayHrs}h incl. lunch)</option>
-              <option value="HALF_AM">Half Day — AM (${halfDayHrs}h)</option>
-              <option value="HALF_PM">Half Day — PM (${halfDayHrs}h)</option>
-              <option value="CUSTOM">Custom Hours</option>
-            </select>
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1.5">Comp-Off Duration (Full / AM / PM)</label>
+          <input type="hidden" id="co-daytype" name="dayType" value="FULL" />
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <button type="button" data-co-pick="FULL" class="co-pick-btn p-2 rounded-xl border-2 border-emerald-500 bg-emerald-50/80 text-center transition-all">
+              <div class="font-bold text-xs text-emerald-800">Full Day</div>
+              <div class="font-mono text-[10px] text-emerald-700">${fullDayHrs}h</div>
+            </button>
+            <button type="button" data-co-pick="HALF_AM" class="co-pick-btn p-2 rounded-xl border border-slate-200 bg-white hover:border-teal-300 text-center transition-all">
+              <div class="font-bold text-xs text-teal-800">Half AM</div>
+              <div class="font-mono text-[10px] text-teal-700">${halfDayHrs}h</div>
+            </button>
+            <button type="button" data-co-pick="HALF_PM" class="co-pick-btn p-2 rounded-xl border border-slate-200 bg-white hover:border-cyan-300 text-center transition-all">
+              <div class="font-bold text-xs text-cyan-800">Half PM</div>
+              <div class="font-mono text-[10px] text-cyan-700">${halfDayHrs}h</div>
+            </button>
+            <button type="button" data-co-pick="CUSTOM" class="co-pick-btn p-2 rounded-xl border border-slate-200 bg-white hover:border-slate-300 text-center transition-all">
+              <div class="font-bold text-xs text-slate-700">Custom</div>
+              <div class="font-mono text-[10px] text-slate-500">Manual h</div>
+            </button>
           </div>
-          <div>
-            <label class="block font-semibold text-emerald-700 mb-1">Hours / Day *</label>
-            <input id="co-hours" name="hours" type="number" step="0.5" min="0.5" max="24" required value="${fullDayHrs}" class="app-input text-xs py-2 font-mono font-bold text-emerald-700 border-emerald-300" />
-          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-emerald-700 mb-1">Hours / Day *</label>
+          <input id="co-hours" name="hours" type="number" step="0.5" min="0.5" max="24" required value="${fullDayHrs}" class="app-input text-xs py-2 font-mono font-bold text-emerald-700 border-emerald-300" />
         </div>
 
         <div id="co-preview" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5"></div>
@@ -747,9 +759,11 @@ export function openTimeOffDrawer(ctx, opts = {}) {
           <label class="block font-semibold text-slate-600 mb-1">Leave / Availability Type</label>
           <select name="type" class="app-input text-xs py-2">
             <option value="Annual Leave">Annual Leave</option>
-            <option value="Unavailable">Unavailable (Shift Restriction)</option>
-            <option value="OT Comp-Off">OT Comp-Off (Planned / Tentatively Blocked)</option>
             <option value="Sick Leave">Sick Leave</option>
+            <option value="Unavailable">Unavailable (Shift Restriction)</option>
+            <option value="OT Comp-Off (Full)">OT Comp-Off (Full Day · Planned)</option>
+            <option value="OT Comp-Off (AM)">OT Comp-Off (Half Day AM · Planned)</option>
+            <option value="OT Comp-Off (PM)">OT Comp-Off (Half Day PM · Planned)</option>
           </select>
         </div>
 
@@ -841,10 +855,24 @@ export function openTimeOffDrawer(ctx, opts = {}) {
         submitCoBtn.classList.toggle("opacity-50", !ok);
       }
 
-      dayTypeEl.addEventListener("change", () => {
-        if (dayTypeEl.value === "FULL") hrsEl.value = fullDayHrs;
-        else if (dayTypeEl.value === "HALF_AM" || dayTypeEl.value === "HALF_PM") hrsEl.value = halfDayHrs;
-        updateCoPreview();
+      const pickStyles = {
+        FULL: "border-2 border-emerald-500 bg-emerald-50/80",
+        HALF_AM: "border-2 border-teal-500 bg-teal-50/80",
+        HALF_PM: "border-2 border-cyan-500 bg-cyan-50/80",
+        CUSTOM: "border-2 border-indigo-500 bg-indigo-50/80"
+      };
+      bodyEl.querySelectorAll("[data-co-pick]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const val = btn.dataset.coPick;
+          dayTypeEl.value = val;
+          if (val === "FULL") hrsEl.value = fullDayHrs;
+          else if (val === "HALF_AM" || val === "HALF_PM") hrsEl.value = halfDayHrs;
+          bodyEl.querySelectorAll("[data-co-pick]").forEach(b => {
+            const k = b.dataset.coPick;
+            b.className = `co-pick-btn p-2 rounded-xl text-center transition-all ${k === val ? pickStyles[k] : "border border-slate-200 bg-white hover:border-slate-300"}`;
+          });
+          updateCoPreview();
+        });
       });
       startEl.addEventListener("change", () => {
         if (!endEl.value || endEl.value < startEl.value) endEl.value = startEl.value;
@@ -1146,6 +1174,11 @@ export function renderOtPage(container, ctx) {
               : filteredRecords.map(r => {
                   const isEarn = r.type === "EARN";
                   const canDelete = isApprover || (r.userEmail === state.user.email && r.status === "PENDING");
+                  const claimPillCls = r.dayType === "HALF_AM"
+                    ? "bg-teal-50 text-teal-800 border border-teal-200"
+                    : r.dayType === "HALF_PM"
+                      ? "bg-cyan-50 text-cyan-800 border border-cyan-200"
+                      : "bg-emerald-50 text-emerald-800 border border-emerald-200";
                   return `
                     <tr class="hover:bg-slate-50/80 transition-colors">
                       <td class="px-4 py-3 font-mono font-bold text-slate-800 whitespace-nowrap">${esc(r.date)}</td>
@@ -1156,7 +1189,7 @@ export function renderOtPage(container, ctx) {
                         </div>
                       </td>
                       <td class="px-4 py-3">
-                        <span class="px-2 py-0.5 rounded-md font-semibold text-[10px] ${isEarn ? "bg-indigo-50 text-indigo-700" : "bg-emerald-50 text-emerald-700"}">
+                        <span class="px-2 py-0.5 rounded-md font-semibold text-[10px] ${isEarn ? "bg-indigo-50 text-indigo-700" : claimPillCls}">
                           ${isEarn ? esc(r.category || "EARN") : dayTypeLabel(r.dayType)}
                         </span>
                         ${r.ticketRef ? `<div class="font-mono text-[10px] text-slate-500 mt-0.5">${esc(r.ticketRef)}</div>` : ""}
@@ -1196,6 +1229,11 @@ export function renderOtPage(container, ctx) {
         : filteredRecords.map(r => {
             const isEarn = r.type === "EARN";
             const canDelete = isApprover || (r.userEmail === state.user.email && r.status === "PENDING");
+            const claimPillCls = r.dayType === "HALF_AM"
+              ? "bg-teal-50 text-teal-800 border border-teal-200"
+              : r.dayType === "HALF_PM"
+                ? "bg-cyan-50 text-cyan-800 border border-cyan-200"
+                : "bg-emerald-50 text-emerald-800 border border-emerald-200";
             return `
               <div class="app-card p-3.5 space-y-2">
                 <div class="flex items-start justify-between gap-2">
@@ -1212,7 +1250,7 @@ export function renderOtPage(container, ctx) {
                   </div>
                 </div>
                 <div class="text-xs text-slate-700">
-                  <span class="px-1.5 py-0.5 rounded font-semibold text-[10px] mr-1 ${isEarn ? "bg-indigo-50 text-indigo-700" : "bg-emerald-50 text-emerald-700"}">${isEarn ? esc(r.category || "EARN") : dayTypeLabel(r.dayType)}</span>
+                  <span class="px-1.5 py-0.5 rounded font-semibold text-[10px] mr-1 ${isEarn ? "bg-indigo-50 text-indigo-700" : claimPillCls}">${isEarn ? esc(r.category || "EARN") : dayTypeLabel(r.dayType)}</span>
                   <span>${esc(r.reason || "")}</span>
                 </div>
                 ${(isApprover && r.status === "PENDING") || canDelete ? `

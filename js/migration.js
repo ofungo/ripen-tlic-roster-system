@@ -335,7 +335,7 @@ function parseOperatorRosterWorkbook(wb) {
       for (const dc of dateCols) {
         const code = String(row[dc.col] || "").trim().toUpperCase();
         const dayNote = String(notesRow[dc.col] || "").trim();
-        if (!code || code === "OFF") continue;
+        if (!code) continue;
 
         if (!dayMap.has(dc.date)) {
           dayMap.set(dc.date, {
@@ -346,10 +346,12 @@ function parseOperatorRosterWorkbook(wb) {
             prdPrimary: "",
             prdBackup: "",
             officeDuty: "",
-            remarks: ""
+            remarks: "",
+            operatorShifts: {}
           });
         }
         const entry = dayMap.get(dc.date);
+        entry.operatorShifts[opName] = code;
 
         if (code === "D1") {
           entry.uatPrimary = entry.uatPrimary ? `${entry.uatPrimary} / ${opName}` : opName;
@@ -379,7 +381,7 @@ function parseOperatorRosterWorkbook(wb) {
   if (!usedSheets.length) return null;
 
   const rosterRows = [...dayMap.values()]
-    .filter(r => r.uatPrimary || r.prdPrimary || r.remarks)
+    .filter(r => r.uatPrimary || r.prdPrimary || r.remarks || Object.keys(r.operatorShifts || {}).length > 0)
     .sort((a, b) => a.date.localeCompare(b.date));
 
   return {
@@ -426,7 +428,7 @@ function mergeParsedWorkbooks(results) {
 
     for (const r of res.rosterRows) {
       if (!rosterByDate.has(r.date)) {
-        rosterByDate.set(r.date, { ...r });
+        rosterByDate.set(r.date, { ...r, operatorShifts: r.operatorShifts ? { ...r.operatorShifts } : undefined });
       } else {
         const existing = rosterByDate.get(r.date);
         // Enrich generic "Opers" / "Oper" or blank slots with specific Operator Roster assignment
@@ -439,13 +441,18 @@ function mergeParsedWorkbooks(results) {
         if (r.remarks && !existing.remarks.includes(r.remarks)) {
           existing.remarks = existing.remarks ? `${existing.remarks} | ${r.remarks}` : r.remarks;
         }
+        if (r.operatorShifts) {
+          existing.operatorShifts = { ...(existing.operatorShifts || {}), ...r.operatorShifts };
+        }
       }
     }
   }
 
   const rosterRows = [...rosterByDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const hasOperatorShifts = rosterRows.some(r => r.operatorShifts && Object.keys(r.operatorShifts).length > 0);
   return {
     sourceLabels,
+    hasOperatorShifts,
     dateRange: rosterRows.length ? `${rosterRows[0].date} → ${rosterRows[rosterRows.length - 1].date}` : "-",
     rosterRows,
     earnEntries,
@@ -681,6 +688,10 @@ export async function renderMigrationAndAuditSection(container, ctx) {
           <button id="btn-import-full" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors">
             ${icon("upload", "w-3.5 h-3.5")}<span>Import Roster, OT &amp; Auto-Create Staff</span>
           </button>
+          ${merged.hasOperatorShifts ? `
+            <button id="btn-import-op-only" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors">
+              ${icon("clock", "w-3.5 h-3.5")}<span>Import Operator Shifts Only (Keep Engineer OT)</span>
+            </button>` : ""}
           <button id="btn-import-opening" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-colors">
             Apply Closing Balances as Opening Balance Only
           </button>
@@ -703,6 +714,64 @@ export async function renderMigrationAndAuditSection(container, ctx) {
         });
         return { map, autoCreates };
       }
+
+      // Option 0: Non-destructive Operator Shifts Only Import (populates D1/D2/S3/S4/PH/OFF without clearing Engineer OT!)
+      document.getElementById("btn-import-op-only")?.addEventListener("click", async () => {
+        const opRows = merged.rosterRows.filter(r => r.operatorShifts && Object.keys(r.operatorShifts).length > 0);
+        const { autoCreates } = getStaffMapping();
+        const opCreates = autoCreates.filter(u => u.team === "Operator" || /^OP\d+$/i.test(u.name));
+        const ok = await confirmModal({
+          title: `Import ${opRows.length} Operator Shift Days Only?`,
+          message: `This merges exact D1/D2/S3/S4/PH/OFF shift codes onto ${opRows.length} roster dates (and ensures OP1/OP2/OP3 profiles exist) WITHOUT modifying or clearing any existing Engineer OT records.`,
+          confirmText: "Import Operator Shifts",
+          tone: "emerald"
+        });
+        if (!ok) return;
+
+        const btn = document.getElementById("btn-import-op-only");
+        btn.disabled = true;
+        btn.textContent = "Importing...";
+        try {
+          const ops = [];
+          for (const u of opCreates) {
+            ops.push({
+              ref: doc(db, "users", u.email),
+              data: {
+                name: u.name, email: u.email, emailPending: true,
+                team: "Operator", role: "staff", openingBalanceHrs: 0, active: true,
+                updatedAt: serverTimestamp()
+              }
+            });
+          }
+          for (const r of opRows) {
+            const patch = {
+              date: r.date,
+              month: r.month,
+              operatorShifts: r.operatorShifts,
+              updatedBy: state.user.email,
+              updatedAt: serverTimestamp()
+            };
+            if (r.uatPrimary) patch.uatPrimary = r.uatPrimary;
+            if (r.prdPrimary) patch.prdPrimary = r.prdPrimary;
+            ops.push({ ref: doc(db, "roster", r.date), data: patch, merge: true });
+          }
+          await commitBatchedWrites(ops);
+          await addDoc(collection(db, "audit_logs"), {
+            actorEmail: state.user.email,
+            actorName: state.user.name,
+            action: "OPERATOR_EXCEL_IMPORT",
+            targetCollection: "roster",
+            details: `Imported exact D1/D2/S3/S4/PH/OFF shift codes for ${opRows.length} day(s) (kept Engineer OT intact)`,
+            timestamp: serverTimestamp()
+          });
+          showToast(`Imported Operator Shifts for ${opRows.length} day(s)!`, "success");
+          await onMigrationComplete();
+        } catch (err) {
+          showToast(`Import failed: ${err.message}`, "error");
+          btn.disabled = false;
+          btn.textContent = "Import Operator Shifts Only (Keep Engineer OT)";
+        }
+      });
 
       // Option A: Full History Import (with optional Clear & Replace + Auto-Create Email-less Users)
       document.getElementById("btn-import-full").addEventListener("click", async () => {

@@ -2,14 +2,18 @@ import { doc, setDoc, addDoc, collection, serverTimestamp } from "https://www.gs
 import { db } from "./firebase-config.js";
 import {
   esc, getMonthDates, shiftMonth, getUnavailableForDate, detectConflicts,
-  parseOfficeDutyNames, serializeOfficeDutyNames, renderRosterBulkGrid
+  parseOfficeDutyNames, serializeOfficeDutyNames, getCompOffBadgeInfo, renderRosterBulkGrid
 } from "./roster.js";
 import { renderCalendarView } from "./calendar.js";
+import {
+  OP_SHIFT_META, isShiftOperatorProfile, getOperatorProfiles,
+  getOperatorShiftCode, renderOperatorShiftsView
+} from "./operators.js";
 import {
   buildRosterDayEvents, buildMonthEvents,
   syncSharedCalendarEvents, syncPersonalGoogleCalendar, downloadIcsFile
 } from "./gcal.js";
-import { icon, avatarBadge, openDrawer, closeDrawer, confirmModal } from "./icons.js";
+import { icon, avatarBadge, openDrawer, confirmModal } from "./icons.js";
 
 /**
  * Unified Day Inspector Slide-Over Drawer (opens from Calendar or Staff Matrix).
@@ -21,9 +25,14 @@ export function openDayInspector(dateStr, ctx) {
   const ph = state.holidays[dateStr];
   const special = state.settings.customSpecialDays?.[dateStr];
   const unavail = getUnavailableForDate(dateStr, state.availabilityList);
-  const unavailMap = new Map(unavail.map(u => [u.userName, u.type]));
+  const unavailMap = new Map(unavail.map(u => [u.userName, getCompOffBadgeInfo(u).label]));
   const warnings = detectConflicts(dateStr, row, state.availabilityList, ph);
   const dayOt = (state.otRecords || []).filter(r => r.date === dateStr && r.type === "EARN" && r.status !== "REJECTED");
+
+  const operators = getOperatorProfiles(state);
+  const opDayCodes = operators
+    .map(op => ({ name: op.name, code: getOperatorShiftCode(row, op.name, dateStr) }))
+    .filter(x => x.code);
 
   const activeStaff = state.employees.filter(e => e.active);
   const staffNames = [...new Set(activeStaff.map(e => e.name))];
@@ -57,6 +66,18 @@ export function openDayInspector(dateStr, ctx) {
           ${warnings.length ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-xs space-y-1">${warnings.map(w => `<div class="flex items-center gap-1.5 font-medium">${icon("alert", "w-3.5 h-3.5 text-rose-500")}<span>${esc(w)}</span></div>`).join("")}</div>` : ""}
         </div>` : ""}
 
+      <!-- Active Operator Shift Pills (if scheduled) -->
+      ${opDayCodes.length ? `
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="font-bold text-slate-600 text-[11px] uppercase tracking-wider">Operator Shifts</span>
+          <div class="flex flex-wrap gap-1.5">
+            ${opDayCodes.map(x => {
+              const m = OP_SHIFT_META[x.code];
+              return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono font-bold text-[11px] ${m?.badgeCls || "bg-slate-200 text-slate-700"}">${esc(x.name)}: ${esc(x.code)}</span>`;
+            }).join("")}
+          </div>
+        </div>` : ""}
+
       <!-- Quick Actions for This Day -->
       <div class="grid grid-cols-3 gap-2">
         <button type="button" id="insp-log-ot" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold transition-colors">
@@ -75,7 +96,7 @@ export function openDayInspector(dateStr, ctx) {
         <div class="p-4 rounded-2xl bg-sky-50/60 border border-sky-200/70 space-y-3">
           <div class="flex items-center justify-between">
             <span class="font-bold text-sky-900 uppercase tracking-wider text-[11px]">UAT Batch Shift</span>
-            <span class="font-mono text-[11px] text-sky-700">16:30 – 22:00</span>
+            <span class="font-mono text-[11px] text-sky-700">16:30 – 22:30</span>
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
@@ -92,7 +113,7 @@ export function openDayInspector(dateStr, ctx) {
         <div class="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200/70 space-y-3">
           <div class="flex items-center justify-between">
             <span class="font-bold text-indigo-900 uppercase tracking-wider text-[11px]">PROD Batch Shift</span>
-            <span class="font-mono text-[11px] text-indigo-700">20:00 – 04:00</span>
+            <span class="font-mono text-[11px] text-indigo-700">20:00 – 03:30</span>
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
@@ -110,7 +131,7 @@ export function openDayInspector(dateStr, ctx) {
         <div>
           <label class="block font-semibold text-slate-700 mb-1.5">On Duty in Office (Click chips or type)</label>
           <div id="insp-office-chips" class="flex flex-wrap gap-1.5 mb-2">
-            ${activeStaff.map(e => {
+            ${activeStaff.filter(e => !isShiftOperatorProfile(e)).map(e => {
               const on = selectedOffice.has(e.name);
               return `<button type="button" data-office-chip="${esc(e.name)}" ${!canEdit ? "disabled" : ""} class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${on ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}">${esc(e.name)}</button>`;
             }).join("")}
@@ -131,11 +152,14 @@ export function openDayInspector(dateStr, ctx) {
             <div>
               <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Leave &amp; Comp-Off</div>
               <div class="space-y-1.5">
-                ${unavail.map(u => `
-                  <div class="flex items-center justify-between p-2 rounded-xl border ${u.isOtClaim ? "bg-emerald-50 border-emerald-200 text-emerald-900" : "bg-amber-50 border-amber-200 text-amber-900"}">
+                ${unavail.map(u => {
+                  const badge = getCompOffBadgeInfo(u);
+                  return `
+                  <div class="flex items-center justify-between p-2 rounded-xl border ${badge.pillCls}">
                     <div class="flex items-center gap-2">${avatarBadge(u.userName, "xs")}<span class="font-semibold">${esc(u.userName)}</span></div>
-                    <span class="font-medium">${esc(u.type)} ${u.note ? `· ${esc(u.note)}` : ""}</span>
-                  </div>`).join("")}
+                    <span class="font-bold">${esc(badge.label)} ${u.note ? `· ${esc(u.note)}` : ""}</span>
+                  </div>`;
+                }).join("")}
               </div>
             </div>` : ""}
           ${dayOt.length ? `
@@ -240,43 +264,55 @@ export function openDayInspector(dateStr, ctx) {
 }
 
 /**
- * Staff Matrix View (People × Days) — inspired by Deputy / When I Work.
+ * Grouped Staff Matrix View (Top half of Matrix & Calendar):
+ * Group 1: Frontline Shift Operators (OP1 / OP2 / OP3) showing D1 / D2 / S3 / S4 / PH / OFF
+ * Group 2: Engineers & Backup showing U1 / U2 / P1 / P2 + split CO / CO-AM / CO-PM / AL / SL
  */
 function renderStaffMatrixView(container, ctx) {
-  const { state, getHKToday, onOpenDayInspector } = ctx;
+  const { state, getHKToday, onOpenDayInspector, onSwitchToOperators } = ctx;
   const yearMonth = state.selectedMonth;
   const todayStr = getHKToday();
   const dates = getMonthDates(yearMonth);
 
-  const activeStaff = state.employees.filter(e => e.active);
-  const staffRows = activeStaff.map(e => ({ name: e.name, team: e.team || "Staff" }));
-  // Include any rostered names not currently in activeStaff (e.g. Oper)
-  const known = new Set(staffRows.map(s => s.name));
+  const operatorRows = getOperatorProfiles(state);
+  const opNames = new Set(operatorRows.map(o => o.name));
+
+  const engineerRows = state.employees
+    .filter(e => e.active !== false && !opNames.has(e.name) && !isShiftOperatorProfile(e))
+    .map(e => ({ name: e.name, team: e.team || "Engineer" }));
+
+  const known = new Set([...opNames, ...engineerRows.map(s => s.name)]);
   for (const r of Object.values(state.rosterMap)) {
     for (const n of [r.uatPrimary, r.uatBackup, r.prdPrimary, r.prdBackup]) {
-      if (n && !known.has(n)) {
+      if (n && !known.has(n) && !/^opers?$/i.test(n)) {
         known.add(n);
-        staffRows.push({ name: n, team: "External" });
+        engineerRows.push({ name: n, team: "Team" });
       }
     }
   }
 
+  const colSpanAll = dates.length + 2;
+
   container.innerHTML = `
     <!-- Staff Matrix Section Header & Legend -->
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-[11px]">
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
         <div class="flex items-center gap-1.5 mr-1">
           <span class="w-6 h-6 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("users", "w-3.5 h-3.5")}</span>
           <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Staff Matrix</h3>
         </div>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-600 text-white font-bold text-[10px]">U1</span><span class="text-slate-500">UAT Pri</span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[10px]">U2</span><span class="text-slate-500">UAT Bak</span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">P1</span><span class="text-slate-500">PROD Pri</span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px]">P2</span><span class="text-slate-500">PROD Bak</span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">CO</span><span class="text-slate-500">Comp-Off</span>
-        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">OFF</span><span class="text-slate-500">Leave</span>
+        <span class="px-1.5 py-0.5 rounded bg-sky-600 text-white font-bold text-[10px]">D1/U1</span>
+        <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">D2/P1</span>
+        <span class="px-1.5 py-0.5 rounded bg-purple-600 text-white font-bold text-[10px]">S4</span>
+        <span class="px-1.5 py-0.5 rounded bg-violet-600 text-white font-bold text-[10px]">S3</span>
+        <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px]">CO</span>
+        <span class="px-1.5 py-0.5 rounded bg-teal-600 text-white font-bold text-[10px]">CO-AM</span>
+        <span class="px-1.5 py-0.5 rounded bg-cyan-600 text-white font-bold text-[10px]">CO-PM</span>
+        <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">AL/OFF</span>
       </div>
-      <span class="text-slate-400">Click any cell to edit that day</span>
+      <button type="button" id="matrix-open-op-tab" class="text-xs font-bold text-indigo-600 hover:underline">
+        Edit OP1/OP2 Shift Board →
+      </button>
     </div>
 
     <div class="app-card overflow-hidden">
@@ -284,7 +320,7 @@ function renderStaffMatrixView(container, ctx) {
         <table class="w-full text-[11px] border-collapse">
           <thead>
             <tr class="bg-slate-50 border-b border-slate-200">
-              <th class="sticky-col-left bg-slate-50 px-3 py-2 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[145px]">Staff Member</th>
+              <th class="sticky-col-left bg-slate-50 px-3 py-2 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[148px]">Staff Member</th>
               ${dates.map(({ dateStr, dayNum, dow, dayName }) => {
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
@@ -296,7 +332,7 @@ function renderStaffMatrixView(container, ctx) {
                       ? "bg-indigo-50/60 text-indigo-700"
                       : "text-slate-600";
                 return `
-                  <th class="px-1 py-1.5 text-center border-r border-slate-200/70 min-w-[36px] ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
+                  <th class="px-1 py-1.5 text-center border-r border-slate-200/70 min-w-[38px] ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
                     <div class="text-[9px] uppercase font-semibold opacity-75">${dayName.slice(0, 2)}</div>
                     <div class="font-mono font-bold text-[11px] ${isToday ? "underline" : ""}">${dayNum}</div>
                   </th>`;
@@ -305,23 +341,78 @@ function renderStaffMatrixView(container, ctx) {
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
-            ${staffRows.map(staff => {
+            <!-- Group 1: Frontline Shift Operators (OP1 / OP2 / OP3) -->
+            <tr class="bg-indigo-50/50">
+              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">
+                Frontline Shift Operators · D1 (1500–2300) · D2 (2200–0800) · S3 (1400–2000) · S4 (1900–0600) · PH (9h)
+              </td>
+            </tr>
+            ${operatorRows.map(op => {
+              let workCount = 0;
+              const cellsHtml = dates.map(({ dateStr, dow }) => {
+                const row = state.rosterMap[dateStr] || {};
+                const ph = state.holidays[dateStr];
+                const isToday = dateStr === todayStr;
+                const code = getOperatorShiftCode(row, op.name, dateStr);
+                const meta = OP_SHIFT_META[code];
+                if (meta?.working) workCount++;
+
+                const cellBg = isToday
+                  ? "bg-emerald-50/40"
+                  : ph || dow === 0
+                    ? "bg-rose-50/35"
+                    : dow === 6
+                      ? "bg-indigo-50/25"
+                      : "bg-white";
+
+                return `
+                  <td data-matrix-op-day="${dateStr}" class="px-0.5 py-1 text-center border-r border-slate-100 cursor-pointer hover:bg-indigo-50/70 transition-colors ${cellBg}" title="${esc(meta ? `${op.name}: ${code} (${meta.window})` : `${op.name}: unassigned`)}">
+                    <div class="flex items-center justify-center min-h-[22px]">
+                      ${code && meta
+                        ? `<span class="px-1.5 py-0.5 rounded font-mono font-bold text-[9px] leading-none ${meta.badgeCls}">${esc(code)}</span>`
+                        : `<span class="text-slate-300 text-[9px]">·</span>`}
+                    </div>
+                  </td>`;
+              }).join("");
+
+              return `
+                <tr class="hover:bg-slate-50/70">
+                  <td class="sticky-col-left bg-white px-3 py-1.5 border-r border-slate-200">
+                    <div class="flex items-center gap-2">
+                      ${avatarBadge(op.name, "xs")}
+                      <div class="min-w-0">
+                        <div class="font-bold text-slate-900 truncate leading-tight">${esc(op.name)}</div>
+                        <div class="text-[9px] font-semibold leading-tight ${op.isSubstitute ? "text-amber-600" : "text-indigo-600"}">${op.isSubstitute ? "Substitute" : "Shift Operator"}</div>
+                      </div>
+                    </div>
+                  </td>
+                  ${cellsHtml}
+                  <td class="px-2.5 py-1.5 text-right font-mono font-bold text-indigo-700 bg-slate-50/50 border-l border-slate-200">${workCount}</td>
+                </tr>`;
+            }).join("")}
+
+            <!-- Group 2: Engineers & Backup -->
+            <tr class="bg-slate-100/80">
+              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                Engineers &amp; Backup · U1/U2 (UAT) · P1/P2 (PROD) · CO / CO-AM / CO-PM (Comp-Off)
+              </td>
+            </tr>
+            ${engineerRows.map(staff => {
               let shiftCount = 0;
               const cellsHtml = dates.map(({ dateStr, dow }) => {
                 const row = state.rosterMap[dateStr] || {};
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
-                const unavail = getUnavailableForDate(dateStr, state.availabilityList).find(u => u.userName === staff.name);
+                const unavails = getUnavailableForDate(dateStr, state.availabilityList).filter(u => u.userName === staff.name);
 
                 const tags = [];
                 if (row.uatPrimary === staff.name) { tags.push(`<span class="px-1 py-0.5 rounded bg-sky-600 text-white font-bold text-[9px] leading-none">U1</span>`); shiftCount++; }
                 if (row.uatBackup === staff.name) { tags.push(`<span class="px-1 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[9px] leading-none">U2</span>`); }
                 if (row.prdPrimary === staff.name) { tags.push(`<span class="px-1 py-0.5 rounded bg-indigo-600 text-white font-bold text-[9px] leading-none">P1</span>`); shiftCount++; }
                 if (row.prdBackup === staff.name) { tags.push(`<span class="px-1 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[9px] leading-none">P2</span>`); }
-                if (unavail) {
-                  tags.push(unavail.isOtClaim
-                    ? `<span class="px-1 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[9px] leading-none">CO</span>`
-                    : `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[9px] leading-none">OFF</span>`);
+                for (const u of unavails) {
+                  const b = getCompOffBadgeInfo(u);
+                  tags.push(`<span class="px-1 py-0.5 rounded font-bold text-[8.5px] leading-none whitespace-nowrap ${b.matrixCls}" title="${esc(b.label)}">${esc(b.shortCode)}</span>`);
                 }
 
                 const cellBg = isToday
@@ -361,6 +452,10 @@ function renderStaffMatrixView(container, ctx) {
     </div>
   `;
 
+  document.getElementById("matrix-open-op-tab")?.addEventListener("click", () => onSwitchToOperators?.());
+  container.querySelectorAll("[data-matrix-op-day]").forEach(td => {
+    td.addEventListener("click", () => onSwitchToOperators?.());
+  });
   container.querySelectorAll("[data-matrix-day]").forEach(td => {
     td.addEventListener("click", () => onOpenDayInspector?.(td.dataset.matrixDay));
   });
@@ -368,7 +463,8 @@ function renderStaffMatrixView(container, ctx) {
 
 /**
  * Unified Schedule & Roster Page:
- * - Default ("combined"): Staff Matrix on top + Compact Calendar directly underneath
+ * - Default ("combined"): Grouped Staff Matrix (Operators + Engineers) on top + Compact Calendar below
+ * - "operators": Dedicated OP1 / OP2 / OP3 Shift Board (D1/D2/S3/S4/PH dropdowns, weekly >54h OT, shift mix)
  * - "bulk": Full monthly Bulk Roster Grid spreadsheet editor
  */
 export function renderSchedulePage(container, ctx) {
@@ -378,7 +474,7 @@ export function renderSchedulePage(container, ctx) {
   const canEdit = state.user.active === true;
   const myName = state.user.name;
 
-  if (!state.scheduleView || state.scheduleView === "calendar" || state.scheduleView === "matrix") {
+  if (!["combined", "operators", "bulk"].includes(state.scheduleView)) {
     state.scheduleView = "combined";
   }
   const activeView = state.scheduleView;
@@ -391,6 +487,7 @@ export function renderSchedulePage(container, ctx) {
   const monthLabel = new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
 
   let bulkToolsApi = null;
+  let opToolsApi = null;
 
   container.innerHTML = `
     <!-- Unified Schedule Toolbar -->
@@ -405,10 +502,13 @@ export function renderSchedulePage(container, ctx) {
         <button id="sched-today" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-semibold transition-colors">Today</button>
       </div>
 
-      <!-- View Mode Switcher (Combined Matrix+Calendar vs Bulk Grid) -->
-      <div class="segmented-control">
+      <!-- 3-Tab View Mode Switcher -->
+      <div class="segmented-control overflow-x-auto max-w-full">
         <button type="button" data-sched-view="combined" class="segmented-btn ${activeView === "combined" ? "is-active" : ""}">
           ${icon("calendar", "w-3.5 h-3.5")}<span>Matrix &amp; Calendar</span>
+        </button>
+        <button type="button" data-sched-view="operators" class="segmented-btn ${activeView === "operators" ? "is-active" : ""}">
+          ${icon("clock", "w-3.5 h-3.5")}<span>Operator Shifts</span>
         </button>
         <button type="button" data-sched-view="bulk" class="segmented-btn ${activeView === "bulk" ? "is-active" : ""}">
           ${icon("table", "w-3.5 h-3.5")}<span>Bulk Grid</span>
@@ -446,7 +546,6 @@ export function renderSchedulePage(container, ctx) {
     <div id="schedule-view-body"></div>
   `;
 
-  // Dropdown toggles (singleton document listener to avoid buildup across re-renders)
   const syncDrop = document.getElementById("sync-dropdown");
   const afDrop = document.getElementById("autofill-dropdown");
   const closeMenus = () => { syncDrop?.classList.add("hidden"); afDrop?.classList.add("hidden"); };
@@ -468,10 +567,10 @@ export function renderSchedulePage(container, ctx) {
   document.addEventListener("click", window.__schedOutsideClick);
 
   async function guardUnsaved(fn) {
-    if (bulkToolsApi?.hasUnsaved?.()) {
+    if (bulkToolsApi?.hasUnsaved?.() || opToolsApi?.hasUnsaved?.()) {
       const ok = await confirmModal({
-        title: "Unsaved Roster Changes",
-        message: "You have unsaved edits in the Bulk Grid. Switch view or month and discard them?",
+        title: "Unsaved Shift Changes",
+        message: "You have unsaved edits. Switch view or month and discard them?",
         confirmText: "Discard & Continue",
         tone: "danger"
       });
@@ -498,7 +597,6 @@ export function renderSchedulePage(container, ctx) {
     });
   });
 
-  // Wire Sync actions
   document.getElementById("sync-shared-btn")?.addEventListener("click", async () => {
     closeMenus();
     try {
@@ -541,12 +639,13 @@ export function renderSchedulePage(container, ctx) {
     showToast(ok ? `Downloaded .ics for ${myName}!` : `No shifts found for ${myName} in ${yearMonth}.`, ok ? "success" : "info");
   });
 
-  // Render active sub-view
   const body = document.getElementById("schedule-view-body");
   const childCtx = {
     ...ctx,
     onOpenDayInspector: (dateStr) => openDayInspector(dateStr, ctx),
-    onRegisterBulkTools: (api) => { bulkToolsApi = api; }
+    onSwitchToOperators: () => { state.scheduleView = "operators"; renderSchedulePage(container, ctx); },
+    onRegisterBulkTools: (api) => { bulkToolsApi = api; },
+    onRegisterOpTools: (api) => { opToolsApi = api; }
   };
 
   if (activeView === "combined") {
@@ -558,6 +657,8 @@ export function renderSchedulePage(container, ctx) {
     `;
     renderStaffMatrixView(document.getElementById("sched-matrix-slot"), childCtx);
     renderCalendarView(document.getElementById("sched-calendar-slot"), childCtx);
+  } else if (activeView === "operators") {
+    renderOperatorShiftsView(body, childCtx);
   } else if (activeView === "bulk") {
     renderRosterBulkGrid(body, childCtx);
     document.getElementById("af-uat-prd")?.addEventListener("click", () => { closeMenus(); bulkToolsApi?.copyUatToPrd(); });

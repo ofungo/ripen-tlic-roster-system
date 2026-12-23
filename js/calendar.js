@@ -1,4 +1,4 @@
-import { esc, getMonthDates, getUnavailableForDate, detectConflicts } from "./roster.js";
+import { esc, getMonthDates, getUnavailableForDate, detectConflicts, getCompOffBadgeInfo } from "./roster.js";
 import { icon, avatarBadge } from "./icons.js";
 
 /**
@@ -72,10 +72,8 @@ export function renderCalendarView(container, ctx) {
     }
     if (f.showLeave && unavail.length) {
       for (const u of unavail) {
-        const style = u.isOtClaim
-          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-          : "bg-amber-50 border-amber-200 text-amber-800";
-        pills.push(`<div class="px-1.5 py-0.5 rounded border ${style} text-[10px] leading-tight truncate">${u.isOtClaim ? "CO:" : "Off:"} ${esc(u.userName)}${u.isOtClaim && u.note ? ` (${esc(u.note)})` : ""}</div>`);
+        const badge = getCompOffBadgeInfo(u);
+        pills.push(`<div class="px-1.5 py-0.5 rounded border ${badge.pillCls} text-[10px] leading-tight truncate"><span class="font-bold">${esc(badge.label)}:</span> ${esc(u.userName)}</div>`);
       }
     }
     if (f.showRemarks && row.remarks) {

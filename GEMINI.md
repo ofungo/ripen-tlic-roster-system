@@ -25,8 +25,9 @@
 - `data/hk-holidays.json` — Cached Hong Kong public holidays dataset
 - `js/icons.js` — Inline SVG icon library, deterministic staff avatar badges, slide-over drawer controller, and custom confirm/reject modals
 - `js/auth.js` — Authentication helpers (Google Sign-In, Email/Password, auth state observer)
-- `js/schedule.js` — Unified Schedule & Roster workspace (Calendar, Bulk Grid, Staff Matrix, Day Inspector drawer, and Calendar Sync menu)
-- `js/roster.js` — Monthly shift roster utilities, conflict detection, and bulk roster grid editor
+- `js/schedule.js` — Unified Schedule & Roster workspace (Matrix & Calendar default, Operator Shifts board, Bulk Grid, Day Inspector drawer, and Calendar Sync menu)
+- `js/operators.js` — Dedicated Frontline Shift Operators (OP1/OP2/OP3) schedule board (D1/D2/S3/S4/S5/PH/OFF), auto-rotation generator, coverage row, weekly >54h OT tracker, and shift mix analytics
+- `js/roster.js` — Monthly shift roster utilities, CO Full/AM/PM badge classifier, conflict detection, and bulk roster grid editor
 - `js/calendar.js` — Visual calendar grid (desktop) and daily agenda cards (mobile) with HK holidays, shifts, and leave overlays
 - `js/ot.js` — Overtime wallet, 1-click Roster-to-OT detector, Log OT & unified Time Off drawers, approval workflow, and balance calculations
 - `js/reports.js` — Analytics charts, shift fairness analytics, and Excel/CSV/print reporting

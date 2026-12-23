@@ -8,9 +8,13 @@ import {
   watchAuthState, adminCreateAuthAccount
 } from "./auth.js";
 import {
-  esc, loadMonthRosterAndAvailability, getUnavailableForDate
+  esc, getMonthDates, loadMonthRosterAndAvailability, getUnavailableForDate, getCompOffBadgeInfo
 } from "./roster.js";
 import { renderSchedulePage } from "./schedule.js";
+import {
+  OP_SHIFT_META, getOperatorPolicy, getOperatorProfiles,
+  getOperatorShiftCode, computeOperatorMonthStats
+} from "./operators.js";
 import {
   loadAllOtRecords, computeBalances, approveOrRejectRecord,
   detectUnloggedMyShifts, submitEarnedOtEntry,
@@ -65,6 +69,7 @@ const state = {
     halfDayHours: 4.0,
     highBalanceAlertHrs: 45,
     customSpecialDays: {},
+    operatorPolicy: null,
     gcal: {
       webhookUrl: "",
       webhookToken: "",
@@ -106,6 +111,8 @@ function syncMergedAvailability() {
     .map(r => ({
       id: `ot_claim_${r.id}`,
       isOtClaim: true,
+      dayType: r.dayType || "FULL",
+      hours: r.hours,
       userEmail: r.userEmail,
       userName: r.userName,
       startDate: r.date,
@@ -342,6 +349,18 @@ function renderHome(container, ctx) {
 
   const myBalPct = Math.min(100, Math.max(0, Math.round((myBal.balance / Math.max(alertHrs * 1.4, 60)) * 100)));
 
+  // Today's active Shift Operators + Monthly Weekly OT check (>54h)
+  const operators = getOperatorProfiles(state);
+  const opPolicy = getOperatorPolicy(state.settings);
+  const todayOpCodes = operators
+    .map(op => ({ name: op.name, code: getOperatorShiftCode(todayRoster, op.name, today) }))
+    .filter(x => x.code && x.code !== "OFF");
+  const opMonthStats = computeOperatorMonthStats(getMonthDates(state.selectedMonth), state.rosterMap, operators, opPolicy, state.holidays);
+  const opOtAlerts = opMonthStats.opStats.filter(o => !o.isSubstitute && o.totalWeeklyOt > 0);
+
+  const todayUatOp = todayOpCodes.find(x => x.code === "D1");
+  const todayPrdOp = todayOpCodes.find(x => ["D2", "S4", "S3", "S5"].includes(x.code));
+
   container.innerHTML = `
     <!-- Executive Hero Operations Banner -->
     <section class="hero-banner rounded-3xl p-6 sm:p-7 text-white mb-6">
@@ -351,6 +370,7 @@ function renderHome(container, ctx) {
             <span class="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 font-mono text-indigo-100">${today} · HKT</span>
             ${todayPh ? `<span class="px-2.5 py-1 rounded-full bg-rose-500/25 border border-rose-300/30 text-rose-100 font-semibold">HK Public Holiday: ${esc(todayPh.nameEn)}</span>` : ""}
             ${todaySpecial ? `<span class="px-2.5 py-1 rounded-full bg-amber-500/25 border border-amber-300/30 text-amber-100 font-semibold">★ ${esc(todaySpecial.nameEn)}</span>` : ""}
+            ${opOtAlerts.length ? `<span class="px-2.5 py-1 rounded-full bg-amber-500/25 border border-amber-300/30 text-amber-100 font-semibold font-mono">${opOtAlerts.map(o => `${esc(o.name)} OT +${o.totalWeeklyOt}h`).join(" · ")}</span>` : ""}
           </div>
           <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
             ${getHKGreeting()}, ${esc(state.user.name)}.
@@ -364,7 +384,7 @@ function renderHome(container, ctx) {
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button id="hero-log-ot" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-indigo-50 text-xs sm:text-sm font-bold shadow-lg transition-all">
+          <button id="hero-log-ot" class="hero-cta-primary inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-indigo-50 text-xs sm:text-sm font-bold shadow-lg transition-all">
             ${icon("plus", "w-4 h-4 text-indigo-600")}<span>Log Earned OT</span>
           </button>
           <button id="hero-time-off" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold backdrop-blur-sm transition-all">
@@ -433,13 +453,13 @@ function renderHome(container, ctx) {
       <div class="app-card p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-sky-700">
           <span>Today's UAT (16:30)</span>
-          <span class="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("sun", "w-4 h-4")}</span>
+          ${todayUatOp ? `<span class="px-1.5 py-0.5 rounded bg-sky-600 text-white font-mono text-[10px] font-bold">${esc(todayUatOp.code)} · 1500–2300</span>` : `<span class="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("sun", "w-4 h-4")}</span>`}
         </div>
         <div class="mt-2.5 flex items-center gap-2.5">
           ${todayRoster.uatPrimary ? avatarBadge(todayRoster.uatPrimary, "md") : `<span class="w-9 h-9 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-xs font-bold">—</span>`}
           <div class="min-w-0">
             <div class="text-base font-extrabold text-slate-900 truncate">${esc(todayRoster.uatPrimary || (todayPh ? "Public Holiday" : "Unassigned"))}</div>
-            <div class="text-xs text-slate-500 truncate">Backup: <b class="text-slate-700">${esc(todayRoster.uatBackup || "—")}</b></div>
+            <div class="text-xs text-slate-500 truncate">Engineer Backup: <b class="text-slate-700">${esc(todayRoster.uatBackup || "—")}</b></div>
           </div>
         </div>
       </div>
@@ -447,13 +467,13 @@ function renderHome(container, ctx) {
       <div class="app-card p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-indigo-700">
           <span>Today's PROD (20:00)</span>
-          <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("moon", "w-4 h-4")}</span>
+          ${todayPrdOp ? `<span class="px-1.5 py-0.5 rounded ${OP_SHIFT_META[todayPrdOp.code]?.badgeCls || "bg-indigo-600 text-white"} font-mono text-[10px] font-bold">${esc(todayPrdOp.code)} · ${esc(OP_SHIFT_META[todayPrdOp.code]?.window || "")}</span>` : `<span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("moon", "w-4 h-4")}</span>`}
         </div>
         <div class="mt-2.5 flex items-center gap-2.5">
           ${todayRoster.prdPrimary ? avatarBadge(todayRoster.prdPrimary, "md") : `<span class="w-9 h-9 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-xs font-bold">—</span>`}
           <div class="min-w-0">
             <div class="text-base font-extrabold text-slate-900 truncate">${esc(todayRoster.prdPrimary || (todayPh ? "Public Holiday" : "Unassigned"))}</div>
-            <div class="text-xs text-slate-500 truncate">Backup: <b class="text-slate-700">${esc(todayRoster.prdBackup || "—")}</b></div>
+            <div class="text-xs text-slate-500 truncate">Engineer Backup: <b class="text-slate-700">${esc(todayRoster.prdBackup || "—")}</b></div>
           </div>
         </div>
       </div>
@@ -463,8 +483,8 @@ function renderHome(container, ctx) {
           <span>Office &amp; Off Today</span>
           <span class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">${icon("briefcase", "w-4 h-4")}</span>
         </div>
-        <div class="text-base font-extrabold text-slate-900 mt-2 truncate">
-          ${todayOff.length ? todayOff.map(o => esc(o.userName)).join(", ") : "Full Team Available"}
+        <div class="text-sm font-extrabold text-slate-900 mt-2 truncate">
+          ${todayOff.length ? todayOff.map(o => `${esc(o.userName)} (${esc(getCompOffBadgeInfo(o).shortCode)})`).join(", ") : "Full Team Available"}
         </div>
         <div class="text-xs ${todayPh ? "text-rose-600 font-semibold" : "text-slate-500"} mt-1 truncate">
           ${todayPh ? `HK PH · ${esc(todayPh.nameEn)}` : (todayRoster.officeDuty ? `Office: ${esc(todayRoster.officeDuty)}` : "Normal office day (09:00–18:00)")}
@@ -1224,8 +1244,80 @@ function renderAdminPoliciesTab(body, actionsEl, rootContainer, ctx) {
           </div>` : `<p class="text-xs text-slate-400">Managed by Admin. Use the Calendar Sync menu on the Schedule page to sync your personal shifts or export .ics.</p>`}
         </form>
       </div>
+      <!-- Operator Shift Policy (OP1 / OP2 / OP3) -->
+      <div class="app-card p-6 space-y-4 lg:col-span-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-slate-900 text-sm">Operator Shift Policy &amp; Hour Lookup (OP1 / OP2 / OP3)</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Single source of truth for Operator Shift Board &amp; Workload Reports (mirrors Settings tab in Operator_Roster_2027_v2)</p>
+          </div>
+        </div>
+        ${(() => {
+          const op = getOperatorPolicy(s);
+          return `
+          <form id="op-policy-form" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Weekly Target (h)</label>
+              <input name="weeklyTargetHrs" type="number" step="1" value="${op.weeklyTargetHrs}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono font-bold" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Monthly Target (h)</label>
+              <input name="monthlyTargetHrs" type="number" step="1" value="${op.monthlyTargetHrs}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono font-bold" />
+            </div>
+            <div>
+              <label class="block font-semibold text-rose-700 mb-1">PH Credit (h)</label>
+              <input name="phCreditHrs" type="number" step="0.5" value="${op.phCreditHrs}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-sky-700 mb-1">D1 Hrs</label>
+              <input name="h_D1" type="number" step="0.5" value="${op.hours.D1}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-indigo-700 mb-1">D2 Hrs</label>
+              <input name="h_D2" type="number" step="0.5" value="${op.hours.D2}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-violet-700 mb-1">S3 Hrs</label>
+              <input name="h_S3" type="number" step="0.5" value="${op.hours.S3}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-purple-700 mb-1">S4 Hrs</label>
+              <input name="h_S4" type="number" step="0.5" value="${op.hours.S4}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-fuchsia-700 mb-1">S5 Hrs</label>
+              <input name="h_S5" type="number" step="0.5" value="${op.hours.S5}" ${isAdmin ? "" : "disabled"} class="app-input text-xs py-1.5 font-mono" />
+            </div>
+            ${isAdmin ? `<div class="col-span-2 sm:col-span-4 lg:col-span-8 pt-1"><button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm">Save Operator Policy</button></div>` : ""}
+          </form>`;
+        })()}
+      </div>
     </div>
   `;
+
+  document.getElementById("op-policy-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const phHrs = parseFloat(fd.get("phCreditHrs")) || 9;
+    await setDoc(doc(db, "settings", "global"), {
+      operatorPolicy: {
+        weeklyTargetHrs: parseFloat(fd.get("weeklyTargetHrs")) || 54,
+        monthlyTargetHrs: parseFloat(fd.get("monthlyTargetHrs")) || 243,
+        phCreditHrs: phHrs,
+        hours: {
+          D1: parseFloat(fd.get("h_D1")) || 8,
+          D2: parseFloat(fd.get("h_D2")) || 10,
+          S3: parseFloat(fd.get("h_S3")) || 8,
+          S4: parseFloat(fd.get("h_S4")) || 11,
+          S5: parseFloat(fd.get("h_S5")) || 12,
+          PH: phHrs, OFF: 0, AL: 0, SL: 0
+        }
+      },
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+    await loadMasterData();
+    showToast("Operator shift policy saved!", "success");
+  });
 
   document.getElementById("btn-toggle-token")?.addEventListener("click", () => {
     const inp = document.getElementById("gcal-token-inp");
@@ -1303,8 +1395,27 @@ function renderAdminPoliciesTab(body, actionsEl, rootContainer, ctx) {
 }
 
 // =========================================================================
-// Auth, Global Quick-Actions, Live HKT Clock & Navigation Wiring
+// Auth, Dark Mode Toggle, Global Quick-Actions, Live HKT Clock & Navigation
 // =========================================================================
+function updateThemeToggleIcon() {
+  const wrap = document.getElementById("theme-toggle-icon");
+  if (!wrap) return;
+  const isDark = document.documentElement.classList.contains("dark");
+  wrap.innerHTML = isDark ? icon("sun", "w-4 h-4 text-amber-400") : icon("moon", "w-4 h-4 text-slate-600");
+}
+updateThemeToggleIcon();
+
+document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+  const nextDark = !document.documentElement.classList.contains("dark");
+  document.documentElement.classList.toggle("dark", nextDark);
+  try { localStorage.setItem("rt_theme", nextDark ? "dark" : "light"); } catch (_) {}
+  updateThemeToggleIcon();
+  // Re-render Reports charts so axes/gridlines match the active theme immediately
+  if (state.user && state.currentPage === "reports") {
+    renderPage("reports");
+  }
+});
+
 function startHktClock() {
   const el = document.getElementById("header-hkt-text");
   if (!el) return;

@@ -105,6 +105,60 @@ export function serializeOfficeDutyNames(names) {
 }
 
 /**
+ * Unified Comp-Off badge classifier distinguishing Full Day, AM, PM, and Custom.
+ */
+export function getCompOffBadgeInfo(item) {
+  const dt = String(item?.dayType || "").toUpperCase();
+  const typeStr = String(item?.type || "");
+  const isCompOff = Boolean(item?.isOtClaim) || /comp-off/i.test(typeStr);
+  if (!isCompOff) {
+    const isAl = /annual/i.test(typeStr);
+    const isSl = /sick/i.test(typeStr);
+    return {
+      isCompOff: false,
+      shortCode: isAl ? "AL" : isSl ? "SL" : "OFF",
+      label: typeStr || "Off",
+      matrixCls: isAl ? "bg-amber-100 text-amber-800" : isSl ? "bg-orange-100 text-orange-800" : "bg-rose-100 text-rose-800",
+      pillCls: isAl ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-rose-50 border-rose-200 text-rose-800"
+    };
+  }
+  if (dt === "HALF_AM" || /\(AM\)/i.test(typeStr)) {
+    return {
+      isCompOff: true,
+      shortCode: "CO-AM",
+      label: "CO-AM",
+      matrixCls: "bg-teal-600 text-white",
+      pillCls: "bg-teal-50 border-teal-200 text-teal-800"
+    };
+  }
+  if (dt === "HALF_PM" || /\(PM\)/i.test(typeStr)) {
+    return {
+      isCompOff: true,
+      shortCode: "CO-PM",
+      label: "CO-PM",
+      matrixCls: "bg-cyan-600 text-white",
+      pillCls: "bg-cyan-50 border-cyan-200 text-cyan-800"
+    };
+  }
+  if (dt === "CUSTOM") {
+    return {
+      isCompOff: true,
+      shortCode: "CO",
+      label: `CO (${item?.note || (item?.hours ? `${item.hours}h` : "Custom")})`,
+      matrixCls: "bg-emerald-100 text-emerald-800",
+      pillCls: "bg-emerald-50 border-emerald-200 text-emerald-800"
+    };
+  }
+  return {
+    isCompOff: true,
+    shortCode: "CO",
+    label: "CO Full",
+    matrixCls: "bg-emerald-600 text-white",
+    pillCls: "bg-emerald-50 border-emerald-200 text-emerald-800"
+  };
+}
+
+/**
  * Renders the Bulk Roster Grid editor inside the unified Schedule workspace.
  * Exposes dirty-state helpers via ctx.onRegisterBulkTools so the parent toolbar can trigger auto-fill actions.
  */
@@ -215,16 +269,12 @@ export function renderRosterBulkGrid(container, ctx) {
         : `<div class="flex flex-wrap gap-2">
             ${state.availabilityList.map(a => {
               const canDel = !a.isOtClaim && (isApprover || a.userEmail === state.user.email);
-              const badgeColor = a.isOtClaim
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : a.type === "Annual Leave"
-                  ? "bg-amber-50 border-amber-200 text-amber-800"
-                  : "bg-rose-50 border-rose-200 text-rose-800";
+              const badge = getCompOffBadgeInfo(a);
               return `
-                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl border text-xs ${badgeColor}">
+                <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl border text-xs ${badge.pillCls}">
                   ${avatarBadge(a.userName, "xs")}
                   <span class="font-semibold">${esc(a.userName)}</span>
-                  <span class="opacity-85">${esc(a.type)}</span>
+                  <span class="font-bold">${esc(badge.label)}</span>
                   <span class="font-mono text-[11px] opacity-80">${a.startDate}${a.endDate !== a.startDate ? ` → ${a.endDate}` : ""}</span>
                   ${a.note ? `<span class="opacity-70">· ${esc(a.note)}</span>` : ""}
                   ${canDel ? `<button data-del-avail="${a.id}" class="ml-0.5 p-0.5 rounded hover:bg-rose-200/60 text-rose-600" title="Remove">${icon("x", "w-3 h-3")}</button>` : ""}
