@@ -4,7 +4,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./firebase-config.js";
 import { buildRosterDayEvents, buildAvailabilityEvent } from "./gcal.js";
-import { icon, avatarBadge, confirmModal } from "./icons.js";
+import { icon, avatarBadge, confirmModal, attachTableCrosshairHover } from "./icons.js";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -285,25 +285,25 @@ export function renderRosterBulkGrid(container, ctx) {
 
     <!-- Bulk Roster Table -->
     <div class="app-card overflow-hidden">
-      <div class="px-4 py-3 border-b border-slate-100 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-        <span>Tip: Staff who are on leave appear tagged in each dropdown. Use <b>↓</b> on any row to copy the previous day's shift.</span>
-        <span class="font-mono text-[11px]">${dates.length} days</span>
+      <div class="section-header-matrix px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <span class="font-semibold">Tip: Staff on leave appear tagged in each dropdown. Use <b>↓</b> on any row to copy the previous day's shift.</span>
+        <span class="font-mono font-bold text-indigo-700 text-[11px]">${dates.length} days</span>
       </div>
       <div class="overflow-x-auto">
-        <table class="w-full text-xs text-left border-collapse min-w-[1040px]">
-          <thead class="bg-slate-50/90 text-slate-600 border-b border-slate-200 sticky top-0 z-10">
+        <table id="bulk-roster-table" class="roster-table w-full text-xs text-left min-w-[1040px]">
+          <thead class="sticky top-0 z-10">
             <tr>
-              <th class="px-3 py-3 w-40 font-bold">Date / Status</th>
-              <th class="px-2 py-3 w-32 bg-sky-50/70 text-sky-900 font-bold">UAT Primary</th>
-              <th class="px-2 py-3 w-32 bg-sky-50/70 text-sky-900 font-bold">UAT Backup</th>
-              <th class="px-2 py-3 w-32 bg-indigo-50/70 text-indigo-900 font-bold">PROD Primary</th>
-              <th class="px-2 py-3 w-32 bg-indigo-50/70 text-indigo-900 font-bold">PROD Backup</th>
-              <th class="px-2 py-3 w-36 font-bold">Office Duty</th>
-              <th class="px-2 py-3 font-bold">Remarks / CHG / Maint</th>
-              <th class="px-2 py-3 w-44 font-bold">Status Check</th>
+              <th class="sticky-col-left px-3 py-3 w-40 font-extrabold text-slate-700">Date / Status</th>
+              <th data-col-idx="uat1" class="px-2 py-3 w-32 bg-sky-50 text-sky-900 font-extrabold">UAT Primary</th>
+              <th data-col-idx="uat2" class="px-2 py-3 w-32 bg-sky-50 text-sky-900 font-extrabold">UAT Backup</th>
+              <th data-col-idx="prd1" class="px-2 py-3 w-32 bg-indigo-50 text-indigo-900 font-extrabold">PROD Primary</th>
+              <th data-col-idx="prd2" class="px-2 py-3 w-32 bg-indigo-50 text-indigo-900 font-extrabold">PROD Backup</th>
+              <th data-col-idx="office" class="px-2 py-3 w-36 font-extrabold text-slate-700">Office Duty</th>
+              <th data-col-idx="remarks" class="px-2 py-3 font-extrabold text-slate-700">Remarks / CHG / Maint</th>
+              <th data-col-idx="check" class="px-2 py-3 w-44 font-extrabold text-slate-700">Status Check</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100">
+          <tbody>
             ${dates.map(({ dateStr, dow, dayName }, idx) => {
               const row = getRowData(dateStr);
               const ph = state.holidays[dateStr];
@@ -315,15 +315,14 @@ export function renderRosterBulkGrid(container, ctx) {
               const isSun = dow === 0;
               const isSat = dow === 6;
 
-              let rowBg = "bg-white";
-              if (ph) rowBg = "bg-rose-50/45";
-              else if (isSun) rowBg = "bg-slate-50/90";
-              else if (isSat) rowBg = "bg-indigo-50/25";
-              if (isToday) rowBg += " border-l-4 border-l-emerald-500";
+              let cellBg = "bg-white cell-base-normal";
+              if (ph) cellBg = "bg-rose-50/55";
+              else if (isSun) cellBg = "bg-slate-50/90";
+              else if (isSat) cellBg = "bg-indigo-50/35";
 
               return `
-                <tr data-date="${dateStr}" data-idx="${idx}" class="${rowBg} hover:bg-indigo-50/25 transition-colors">
-                  <td class="px-3 py-2.5 align-top">
+                <tr data-hover-row="1" data-date="${dateStr}" data-idx="${idx}">
+                  <td class="sticky-col-left px-3 py-2.5 align-top ${cellBg} ${isToday ? "border-l-4 border-l-emerald-500" : ""}">
                     <div class="flex items-center justify-between gap-1">
                       <div class="flex items-center gap-1.5">
                         <span class="font-mono font-bold text-slate-800 whitespace-nowrap">${dateStr.slice(5)}</span>
@@ -336,21 +335,21 @@ export function renderRosterBulkGrid(container, ctx) {
                     ${special ? `<div class="text-[10px] text-amber-700 font-semibold mt-0.5 leading-tight">★ ${esc(special.nameTc || special.nameEn)}</div>` : ""}
                     ${unavail.length ? `<div class="text-[10px] text-amber-700 mt-0.5 leading-tight">Off: ${unavail.map(u => esc(u.userName)).join(", ")}</div>` : ""}
                   </td>
-                  <td class="px-2 py-2 align-top">${buildSelect(dateStr, "uatPrimary", row.uatPrimary, !canEdit)}</td>
-                  <td class="px-2 py-2 align-top">${buildSelect(dateStr, "uatBackup", row.uatBackup, !canEdit)}</td>
-                  <td class="px-2 py-2 align-top">${buildSelect(dateStr, "prdPrimary", row.prdPrimary, !canEdit)}</td>
-                  <td class="px-2 py-2 align-top">${buildSelect(dateStr, "prdBackup", row.prdBackup, !canEdit)}</td>
-                  <td class="px-2 py-2 align-top">
+                  <td data-col-idx="uat1" class="px-2 py-2 align-top ${cellBg}">${buildSelect(dateStr, "uatPrimary", row.uatPrimary, !canEdit)}</td>
+                  <td data-col-idx="uat2" class="px-2 py-2 align-top ${cellBg}">${buildSelect(dateStr, "uatBackup", row.uatBackup, !canEdit)}</td>
+                  <td data-col-idx="prd1" class="px-2 py-2 align-top ${cellBg}">${buildSelect(dateStr, "prdPrimary", row.prdPrimary, !canEdit)}</td>
+                  <td data-col-idx="prd2" class="px-2 py-2 align-top ${cellBg}">${buildSelect(dateStr, "prdBackup", row.prdBackup, !canEdit)}</td>
+                  <td data-col-idx="office" class="px-2 py-2 align-top ${cellBg}">
                     <input data-date="${dateStr}" data-field="officeDuty" type="text" value="${esc(row.officeDuty)}"
                       placeholder="e.g. Fung / Andy" ${!canEdit ? "disabled" : ""}
-                      class="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50" />
+                      class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50" />
                   </td>
-                  <td class="px-2 py-2 align-top">
+                  <td data-col-idx="remarks" class="px-2 py-2 align-top ${cellBg}">
                     <input data-date="${dateStr}" data-field="remarks" type="text" value="${esc(row.remarks)}"
                       placeholder="CHG / Reboot / MonthEnd..." ${!canEdit ? "disabled" : ""}
-                      class="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50" />
+                      class="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50" />
                   </td>
-                  <td class="px-2 py-2 align-top" data-warning-cell>
+                  <td data-col-idx="check" class="px-2 py-2 align-top ${cellBg}" data-warning-cell>
                     ${warnings.length
                       ? warnings.map(w => `<div class="inline-flex items-start gap-1 text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-1.5 py-0.5 mb-1 leading-tight">${icon("alert", "w-3 h-3 mt-0.5 text-rose-500")}<span>${esc(w)}</span></div>`).join("")
                       : `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">${icon("checkCircle", "w-3.5 h-3.5")}OK</span>`}
@@ -376,6 +375,8 @@ export function renderRosterBulkGrid(container, ctx) {
       </div>
     </div>
   `;
+
+  attachTableCrosshairHover(document.getElementById("bulk-roster-table"));
 
   document.getElementById("bulk-add-leave-btn")?.addEventListener("click", () => {
     ctx.onOpenTimeOff?.({ mode: "leave", date: todayStr });

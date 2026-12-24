@@ -64,11 +64,17 @@
       <!-- Brand Banner Panel -->
       <div class="hero-banner md:col-span-5 p-8 sm:p-10 text-white flex flex-col justify-between relative">
         <div class="relative z-10">
-          <div class="inline-flex items-center gap-3 mb-8">
-            <div class="w-11 h-11 rounded-2xl bg-indigo-500/95 ring-1 ring-white/25 shadow-lg flex items-center justify-center font-extrabold text-lg tracking-tight text-white">RT</div>
+          <div class="inline-flex items-center gap-3.5 mb-8">
+            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-sky-500 ring-1 ring-white/30 shadow-lg shadow-indigo-950/40 flex items-center justify-center shrink-0">
+              <svg class="w-7 h-7 text-white" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                <rect x="4" y="6" width="24" height="21" rx="5" stroke="currentColor" stroke-width="2.2" fill="rgba(255,255,255,0.12)"/>
+                <path d="M10 3.5V8M22 3.5V8M4.5 12.5H27.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M9 19.5L13.2 19.5L15.3 15.8L17.8 22.8L19.9 19.5L23 19.5" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
             <div>
-              <div class="font-bold text-sm tracking-tight text-white">RIPEN-TLIC</div>
-              <div class="text-[11px] text-indigo-200/85 font-medium">Shift & OT Operations</div>
+              <div class="font-extrabold text-base tracking-tight text-white">RIPEN-TLIC</div>
+              <div class="text-[11px] text-sky-200/90 font-semibold tracking-wide uppercase">Shift &amp; OT Operations</div>
             </div>
           </div>
 
@@ -146,10 +152,16 @@
     <aside class="hidden md:flex md:w-64 md:sticky md:top-0 md:h-screen sidebar-surface text-white flex-col shrink-0 border-r border-slate-800/80">
       <div class="px-5 py-5 border-b border-white/10">
         <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-indigo-600 ring-1 ring-white/20 shadow-md flex items-center justify-center font-extrabold text-sm tracking-tight text-white">RT</div>
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-sky-500 ring-1 ring-white/25 shadow-lg shadow-indigo-950/50 flex items-center justify-center shrink-0">
+            <svg class="w-6 h-6 text-white" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect x="4" y="6" width="24" height="21" rx="5" stroke="currentColor" stroke-width="2.2" fill="rgba(255,255,255,0.12)"/>
+              <path d="M10 3.5V8M22 3.5V8M4.5 12.5H27.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M9 19.5L13.2 19.5L15.3 15.8L17.8 22.8L19.9 19.5L23 19.5" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
           <div class="min-w-0">
-            <div class="font-bold text-sm tracking-tight text-white truncate">RIPEN-TLIC</div>
-            <div class="text-[11px] text-slate-400 truncate">Roster &amp; OT Manager</div>
+            <div class="font-extrabold text-sm tracking-tight text-white truncate">RIPEN-TLIC</div>
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-sky-300/80 truncate">Roster &amp; OT Ops</div>
           </div>
         </div>
       </div>
@@ -187,9 +199,15 @@
     <!-- Content Area -->
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Top Bar with Global Quick Actions -->
-      <header class="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+      <header class="app-topbar sticky top-0 z-30 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="md:hidden w-8 h-8 rounded-lg bg-indigo-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">RT</div>
+          <div class="md:hidden w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-sky-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <svg class="w-5 h-5 text-white" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect x="4" y="6" width="24" height="21" rx="5" stroke="currentColor" stroke-width="2.3" fill="rgba(255,255,255,0.12)"/>
+              <path d="M10 3.5V8M22 3.5V8M4.5 12.5H27.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>
+              <path d="M9 19.5L13.2 19.5L15.3 15.8L17.8 22.8L19.9 19.5L23 19.5" stroke="#67e8f9" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
           <div class="min-w-0">
             <h1 id="page-title" class="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight truncate">Home</h1>
             <p id="page-subtitle" class="hidden sm:block text-[11px] text-slate-500 truncate">Operations overview &amp; quick actions</p>

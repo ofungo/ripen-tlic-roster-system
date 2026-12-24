@@ -9,7 +9,7 @@ import {
 import { db } from "./firebase-config.js";
 import { esc, getMonthDates } from "./roster.js";
 import { buildRosterDayEvents } from "./gcal.js";
-import { icon, avatarBadge, confirmModal } from "./icons.js";
+import { icon, avatarBadge, confirmModal, attachTableCrosshairHover } from "./icons.js";
 
 export const DEFAULT_OPERATOR_POLICY = {
   weeklyTargetHrs: 54,
@@ -245,13 +245,13 @@ export function renderOperatorShiftsView(container, ctx) {
 
     container.innerHTML = `
       <!-- Quick Legend Banner (Directly matching Operator_Roster_2027_v2.xlsm) -->
-      <div class="app-card p-4 mb-4 border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 via-white to-white">
+      <div class="app-card banner-accent-surface p-4 mb-5">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-2.5">
-          <div class="flex items-center gap-2">
-            <span class="w-7 h-7 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">${icon("clock", "w-4 h-4")}</span>
+          <div class="flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shadow-sm shrink-0">${icon("clock", "w-4 h-4")}</span>
             <div>
-              <h3 class="text-xs sm:text-sm font-bold text-slate-900">Frontline Shift Operators Roster (OP1 / OP2 / OP3)</h3>
-              <p class="text-[11px] text-slate-500">Daily TWS UAT &amp; PROD batch shift schedule · Changes auto-sync to Calendar &amp; Main Roster</p>
+              <h3 class="text-xs sm:text-sm font-extrabold text-slate-900">Frontline Shift Operators Roster (OP1 / OP2 / OP3)</h3>
+              <p class="text-[11px] text-slate-600">Daily TWS UAT &amp; PROD batch shift schedule · Changes auto-sync to Calendar &amp; Main Roster</p>
             </div>
           </div>
           ${canEdit ? `
@@ -259,123 +259,123 @@ export function renderOperatorShiftsView(container, ctx) {
               <button type="button" id="btn-op-autogen" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition-colors">
                 ${icon("sparkles", "w-3.5 h-3.5")}<span>Auto-Generate Rotation</span>
               </button>
-              <button type="button" id="btn-op-clear" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-semibold transition-colors">
+              <button type="button" id="btn-op-clear" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold transition-colors">
                 Clear Month
               </button>
             </div>` : ""}
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-2 border-t border-slate-200/70">
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-2.5 border-t border-slate-300/70">
           <span class="px-2 py-0.5 rounded-md bg-sky-600 text-white font-bold font-mono">D1</span>
-          <span class="text-slate-600 mr-2">1500–2300 (${hrs.D1}h)</span>
+          <span class="text-slate-700 font-medium mr-2">1500–2300 (${hrs.D1}h)</span>
           <span class="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-bold font-mono">D2</span>
-          <span class="text-slate-600 mr-2">2200–0800 (${hrs.D2}h)</span>
+          <span class="text-slate-700 font-medium mr-2">2200–0800 (${hrs.D2}h)</span>
           <span class="px-2 py-0.5 rounded-md bg-violet-600 text-white font-bold font-mono">S3</span>
-          <span class="text-slate-600 mr-2">1400–2000 (${hrs.S3}h)</span>
+          <span class="text-slate-700 font-medium mr-2">1400–2000 (${hrs.S3}h)</span>
           <span class="px-2 py-0.5 rounded-md bg-purple-600 text-white font-bold font-mono">S4</span>
-          <span class="text-slate-600 mr-2">1900–0600 (${hrs.S4}h)</span>
-          <span class="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 font-bold font-mono">PH</span>
-          <span class="text-slate-600 mr-2">${policy.phCreditHrs}h Credit</span>
-          <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono font-semibold">UAT Batch: 1630–2230</span>
-          <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono font-semibold">PROD Batch: 2000–0330</span>
+          <span class="text-slate-700 font-medium mr-2">1900–0600 (${hrs.S4}h)</span>
+          <span class="px-2 py-0.5 rounded-md bg-rose-600 text-white font-bold font-mono">PH</span>
+          <span class="text-slate-700 font-medium mr-2">${policy.phCreditHrs}h Credit</span>
+          <span class="px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 font-mono font-semibold">UAT Batch: 1630–2230</span>
+          <span class="px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 font-mono font-semibold">PROD Batch: 2000–0330</span>
         </div>
       </div>
 
       <!-- Interactive Operator Shift Grid (with Inline Cell Dropdowns + Coverage Row) -->
-      <div class="app-card overflow-hidden mb-5">
-        <div class="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>Use cell dropdowns to edit shifts — hours, coverage, and &gt;${policy.weeklyTargetHrs}h weekly OT alerts recalculate live.</span>
-          <span class="font-mono">Target: ${policy.weeklyTargetHrs}h/wk · ${policy.monthlyTargetHrs}h/mo</span>
+      <div class="app-card overflow-hidden mb-6">
+        <div class="section-header-matrix px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <span class="font-semibold">Use cell dropdowns to edit shifts — hover any cell to trace operator row &amp; date column.</span>
+          <span class="font-mono font-bold text-indigo-700">Target: ${policy.weeklyTargetHrs}h/wk · ${policy.monthlyTargetHrs}h/mo</span>
         </div>
         <div class="overflow-x-auto">
-          <table class="w-full text-[11px] border-collapse">
+          <table id="op-shift-grid-table" class="roster-table w-full text-[11px]">
             <thead>
-              <tr class="bg-slate-50 border-b border-slate-200">
-                <th class="sticky-col-left bg-slate-50 px-3 py-2 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[140px]">Operator</th>
-                ${dates.map(({ dateStr, dayNum, dow, dayName }) => {
+              <tr>
+                <th class="sticky-col-left px-3 py-2 text-left font-extrabold text-slate-700 min-w-[144px]">Operator</th>
+                ${dates.map(({ dateStr, dayNum, dow, dayName }, colIdx) => {
                   const ph = state.holidays[dateStr];
                   const isToday = dateStr === todayStr;
                   const is3rd = isThirdSunday(dateStr);
                   const isME = dateStr === lastWorkDay;
                   const tint = isToday
-                    ? "bg-emerald-50 text-emerald-800"
+                    ? "bg-emerald-100 text-emerald-900"
                     : ph || dow === 0
-                      ? "bg-rose-50/70 text-rose-700"
+                      ? "bg-rose-50 text-rose-700"
                       : dow === 6
-                        ? "bg-indigo-50/60 text-indigo-700"
-                        : "text-slate-600";
+                        ? "bg-indigo-50 text-indigo-700"
+                        : "text-slate-700";
                   const tag = ph ? "PH" : is3rd ? "3rd" : isME ? "ME" : "";
                   return `
-                    <th class="px-0.5 py-1.5 text-center border-r border-slate-200/70 min-w-[54px] ${tint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
-                      <div class="text-[9px] uppercase font-semibold opacity-75">${dayName.slice(0, 2)}</div>
-                      <div class="font-mono font-bold text-xs">${dayNum}</div>
+                    <th data-col-idx="${colIdx}" class="px-0.5 py-1.5 text-center min-w-[54px] transition-colors ${tint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
+                      <div class="text-[9px] uppercase font-bold opacity-80">${dayName.slice(0, 2)}</div>
+                      <div class="font-mono font-extrabold text-xs">${dayNum}</div>
                       ${tag ? `<div class="text-[8px] font-extrabold uppercase tracking-tight ${ph ? "text-rose-600" : is3rd ? "text-violet-600" : "text-amber-700"}">${tag}</div>` : `<div class="h-[11px]"></div>`}
                     </th>`;
                 }).join("")}
-                <th class="px-2.5 py-2 text-right font-bold text-slate-600 bg-slate-50 border-l border-slate-200 min-w-[54px]">Days</th>
-                <th class="px-2.5 py-2 text-right font-bold text-slate-600 bg-slate-50 min-w-[60px]">Shift h</th>
-                <th class="px-2.5 py-2 text-right font-bold text-indigo-700 bg-slate-50 min-w-[64px]">Total h</th>
-                <th class="px-2.5 py-2 text-right font-bold text-slate-600 bg-slate-50 min-w-[68px]">vs ${policy.monthlyTargetHrs}h</th>
+                <th data-col-idx="days" class="px-2.5 py-2 text-right font-extrabold text-slate-700 min-w-[54px]">Days</th>
+                <th data-col-idx="shifth" class="px-2.5 py-2 text-right font-extrabold text-slate-700 min-w-[60px]">Shift h</th>
+                <th data-col-idx="totalh" class="px-2.5 py-2 text-right font-extrabold text-indigo-700 min-w-[64px]">Total h</th>
+                <th data-col-idx="varh" class="px-2.5 py-2 text-right font-extrabold text-slate-700 min-w-[68px]">vs ${policy.monthlyTargetHrs}h</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
+            <tbody>
               ${stats.opStats.map(op => `
-                <tr class="hover:bg-slate-50/60">
-                  <td class="sticky-col-left bg-white px-3 py-2 border-r border-slate-200">
+                <tr data-hover-row="1">
+                  <td class="sticky-col-left bg-white cell-base-normal px-3 py-2">
                     <div class="flex items-center gap-2">
                       ${avatarBadge(op.name, "xs")}
                       <div class="min-w-0">
                         <div class="font-bold text-slate-900 leading-tight">${esc(op.name)}</div>
-                        <div class="text-[9px] uppercase font-semibold ${op.isSubstitute ? "text-amber-600" : "text-emerald-600"}">${op.isSubstitute ? "Substitute" : "Active"}</div>
+                        <div class="text-[9px] uppercase font-bold ${op.isSubstitute ? "text-amber-600" : "text-emerald-600"}">${op.isSubstitute ? "Substitute" : "Active"}</div>
                       </div>
                     </div>
                   </td>
-                  ${dates.map(({ dateStr, dow }) => {
+                  ${dates.map(({ dateStr, dow }, colIdx) => {
                     const code = draftMap[dateStr]?.[op.name] || "";
                     const meta = OP_SHIFT_META[code];
                     const ph = state.holidays[dateStr];
-                    const cellBg = ph || dow === 0 ? "bg-rose-50/25" : dow === 6 ? "bg-indigo-50/20" : "bg-white";
-                    const selCls = meta ? meta.selectCls : "bg-white text-slate-400 border-slate-200/80";
+                    const cellBg = ph || dow === 0 ? "bg-rose-50/40" : dow === 6 ? "bg-indigo-50/35" : "bg-white cell-base-normal";
+                    const selCls = meta ? meta.selectCls : "bg-white text-slate-400 border-slate-300";
                     return `
-                      <td class="px-0.5 py-1 text-center border-r border-slate-100 ${cellBg}">
+                      <td data-col-idx="${colIdx}" class="px-0.5 py-1 text-center ${cellBg}">
                         <select data-op-date="${dateStr}" data-op-name="${esc(op.name)}" ${!canEdit ? "disabled" : ""}
                           class="w-full border rounded-md px-0.5 py-1 text-[10px] font-mono text-center focus:outline-none focus:ring-2 focus:ring-indigo-300 cursor-pointer ${selCls}">
                           ${OP_SHIFT_CODES.map(c => `<option value="${c}" ${code === c ? "selected" : ""}>${c || "—"}</option>`).join("")}
                         </select>
                       </td>`;
                   }).join("")}
-                  <td class="px-2.5 py-2 text-right font-mono font-bold text-slate-800 bg-slate-50/50 border-l border-slate-200">${op.workDays}</td>
-                  <td class="px-2.5 py-2 text-right font-mono font-semibold text-slate-700 bg-slate-50/50">${op.shiftHrs}</td>
-                  <td class="px-2.5 py-2 text-right font-mono font-extrabold text-indigo-700 bg-slate-50/50">${op.totalHrs}</td>
-                  <td class="px-2.5 py-2 text-right font-mono font-bold bg-slate-50/50 ${op.varianceVsTarget === null ? "text-slate-400" : op.varianceVsTarget > 0 ? "text-rose-600" : "text-slate-600"}">
+                  <td data-col-idx="days" class="px-2.5 py-2 text-right font-mono font-bold text-slate-800 bg-slate-50/80">${op.workDays}</td>
+                  <td data-col-idx="shifth" class="px-2.5 py-2 text-right font-mono font-semibold text-slate-700 bg-slate-50/80">${op.shiftHrs}</td>
+                  <td data-col-idx="totalh" class="px-2.5 py-2 text-right font-mono font-extrabold text-indigo-700 bg-slate-50/80">${op.totalHrs}</td>
+                  <td data-col-idx="varh" class="px-2.5 py-2 text-right font-mono font-bold bg-slate-50/80 ${op.varianceVsTarget === null ? "text-slate-400" : op.varianceVsTarget > 0 ? "text-rose-600" : "text-slate-600"}">
                     ${op.varianceVsTarget === null ? "—" : (op.varianceVsTarget > 0 ? `+${op.varianceVsTarget}` : op.varianceVsTarget)}
                   </td>
                 </tr>
               `).join("")}
 
               <!-- On-Duty Staff Coverage Row -->
-              <tr class="bg-slate-50/90 font-bold border-t-2 border-slate-200">
-                <td class="sticky-col-left bg-slate-50 px-3 py-2 border-r border-slate-200 text-slate-700">
+              <tr data-hover-row="1" class="bg-slate-100 font-bold">
+                <td class="sticky-col-left bg-slate-100 px-3 py-2 text-slate-800">
                   <div>On-Duty Coverage</div>
-                  <div class="text-[9px] font-normal text-slate-400">Active shift count</div>
+                  <div class="text-[9px] font-medium text-slate-500">Active shift count</div>
                 </td>
-                ${dates.map(({ dateStr, dow }) => {
+                ${dates.map(({ dateStr, dow }, colIdx) => {
                   const cnt = stats.coverageByDate[dateStr] || 0;
                   const ph = state.holidays[dateStr];
                   const isWorkday = dow >= 1 && dow <= 5 && !ph;
                   const cls = isWorkday && cnt < 2
-                    ? "bg-amber-100 text-amber-800"
+                    ? "bg-amber-100 text-amber-900"
                     : cnt >= 2
-                      ? "bg-emerald-50 text-emerald-700"
+                      ? "bg-emerald-50 text-emerald-800"
                       : cnt === 1
-                        ? "bg-sky-50 text-sky-700"
-                        : "text-slate-400";
-                  return `<td class="px-1 py-2 text-center font-mono border-r border-slate-200/70 ${cls}">${cnt}</td>`;
+                        ? "bg-sky-50 text-sky-800"
+                        : "text-slate-500";
+                  return `<td data-col-idx="${colIdx}" class="px-1 py-2 text-center font-mono font-extrabold ${cls}">${cnt}</td>`;
                 }).join("")}
-                <td class="px-2.5 py-2 text-right font-mono text-slate-800 border-l border-slate-200">${stats.opStats.reduce((s, o) => s + o.workDays, 0)}</td>
-                <td class="px-2.5 py-2 text-right font-mono text-slate-800">${stats.opStats.reduce((s, o) => s + o.shiftHrs, 0)}</td>
-                <td class="px-2.5 py-2 text-right font-mono text-indigo-700">${stats.opStats.reduce((s, o) => s + o.totalHrs, 0)}</td>
-                <td class="px-2.5 py-2 text-right font-mono text-slate-400">—</td>
+                <td data-col-idx="days" class="px-2.5 py-2 text-right font-mono text-slate-900">${stats.opStats.reduce((s, o) => s + o.workDays, 0)}</td>
+                <td data-col-idx="shifth" class="px-2.5 py-2 text-right font-mono text-slate-900">${stats.opStats.reduce((s, o) => s + o.shiftHrs, 0)}</td>
+                <td data-col-idx="totalh" class="px-2.5 py-2 text-right font-mono text-indigo-700">${stats.opStats.reduce((s, o) => s + o.totalHrs, 0)}</td>
+                <td data-col-idx="varh" class="px-2.5 py-2 text-right font-mono text-slate-500">—</td>
               </tr>
             </tbody>
           </table>
@@ -385,39 +385,39 @@ export function renderOperatorShiftsView(container, ctx) {
       <!-- Weekly Hours & Overtime Breakdown + Shift Mix Count -->
       <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div class="app-card overflow-hidden xl:col-span-8">
-          <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div class="section-header-matrix px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h4 class="font-bold text-slate-900 text-xs sm:text-sm">Weekly Shift Hours &amp; Overtime Breakdown</h4>
-              <p class="text-[11px] text-slate-400">Shift Hrs (Excl. PH) vs ${policy.weeklyTargetHrs}h weekly baseline — weeks &gt; ${policy.weeklyTargetHrs}h flagged as OT</p>
+              <h4 class="font-extrabold text-slate-900 text-xs sm:text-sm">Weekly Shift Hours &amp; Overtime Breakdown</h4>
+              <p class="text-[11px] text-slate-600">Shift Hrs (Excl. PH) vs ${policy.weeklyTargetHrs}h weekly baseline — weeks &gt; ${policy.weeklyTargetHrs}h flagged as OT</p>
             </div>
           </div>
           <div class="overflow-x-auto">
-            <table class="w-full text-xs text-left min-w-[620px]">
-              <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+            <table id="op-weekly-table" class="roster-table w-full text-xs text-left min-w-[620px]">
+              <thead>
                 <tr>
-                  <th class="px-3.5 py-2.5 font-bold">Operator</th>
-                  ${stats.weeks.map((wk, idx) => `<th class="px-2.5 py-2.5 text-right font-bold">Wk ${idx + 1}<div class="text-[9px] font-mono font-normal text-slate-400">${wk[0].dateStr.slice(5)}–${wk[wk.length - 1].dateStr.slice(5)}</div></th>`).join("")}
-                  <th class="px-3 py-2.5 text-right font-bold">PH Credit</th>
-                  <th class="px-3 py-2.5 text-right font-bold">OT Status</th>
+                  <th class="px-3.5 py-2.5 font-extrabold text-slate-700">Operator</th>
+                  ${stats.weeks.map((wk, idx) => `<th data-col-idx="wk${idx}" class="px-2.5 py-2.5 text-right font-extrabold text-slate-700">Wk ${idx + 1}<div class="text-[9px] font-mono font-medium text-slate-500">${wk[0].dateStr.slice(5)}–${wk[wk.length - 1].dateStr.slice(5)}</div></th>`).join("")}
+                  <th data-col-idx="ph" class="px-3 py-2.5 text-right font-extrabold text-slate-700">PH Credit</th>
+                  <th data-col-idx="status" class="px-3 py-2.5 text-right font-extrabold text-slate-700">OT Status</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
+              <tbody>
                 ${stats.opStats.map(op => `
-                  <tr class="hover:bg-slate-50/70">
-                    <td class="px-3.5 py-2.5 font-bold text-slate-900 whitespace-nowrap">${esc(op.name)} <span class="text-[10px] font-normal text-slate-400">(${op.isSubstitute ? "Sub" : "Active"})</span></td>
-                    ${op.weekBreakdown.map(w => `
-                      <td class="px-2.5 py-2.5 text-right font-mono ${w.otHrs > 0 ? "bg-rose-50/80 text-rose-700 font-extrabold" : "text-slate-700"}">
+                  <tr data-hover-row="1">
+                    <td class="px-3.5 py-2.5 font-bold text-slate-900 bg-white cell-base-normal whitespace-nowrap">${esc(op.name)} <span class="text-[10px] font-normal text-slate-500">(${op.isSubstitute ? "Sub" : "Active"})</span></td>
+                    ${op.weekBreakdown.map((w, idx) => `
+                      <td data-col-idx="wk${idx}" class="px-2.5 py-2 text-right font-mono ${w.otHrs > 0 ? "op-ot-alert-cell font-extrabold" : "text-slate-700 bg-white cell-base-normal"}">
                         <div>${w.hrs}h</div>
-                        ${w.otHrs > 0 ? `<button type="button" data-log-op-ot="${esc(op.name)}" data-ot-date="${w.otDate}" data-ot-hrs="${w.otHrs}" data-ot-wk="${w.label}" class="text-[10px] text-rose-600 hover:underline font-bold">+Log ${w.otHrs}h</button>` : ""}
+                        ${w.otHrs > 0 ? `<button type="button" data-log-op-ot="${esc(op.name)}" data-ot-date="${w.otDate}" data-ot-hrs="${w.otHrs}" data-ot-wk="${w.label}" class="op-ot-alert-btn">+Log ${w.otHrs}h</button>` : ""}
                       </td>
                     `).join("")}
-                    <td class="px-3 py-2.5 text-right font-mono text-slate-600">${op.phHrs}h <span class="text-[10px] text-slate-400">(${op.phDays}d)</span></td>
-                    <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                    <td data-col-idx="ph" class="px-3 py-2.5 text-right font-mono text-slate-700 bg-white cell-base-normal">${op.phHrs}h <span class="text-[10px] text-slate-500">(${op.phDays}d)</span></td>
+                    <td data-col-idx="status" class="px-3 py-2.5 text-right bg-white cell-base-normal whitespace-nowrap">
                       ${op.isSubstitute
-                        ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-semibold">Reserve</span>`
+                        ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">Reserve</span>`
                         : op.totalWeeklyOt > 0
-                          ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold font-mono">OT +${op.totalWeeklyOt}h</span>`
-                          : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">OK</span>`}
+                          ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold font-mono">OT +${op.totalWeeklyOt}h</span>`
+                          : `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">OK</span>`}
                     </td>
                   </tr>
                 `).join("")}
@@ -427,33 +427,33 @@ export function renderOperatorShiftsView(container, ctx) {
         </div>
 
         <div class="app-card overflow-hidden xl:col-span-4">
-          <div class="px-4 py-3 border-b border-slate-100">
-            <h4 class="font-bold text-slate-900 text-xs sm:text-sm">Shift Mix Count</h4>
-            <p class="text-[11px] text-slate-400">Distribution of shift codes in ${esc(yearMonth)}</p>
+          <div class="section-header-calendar px-4 py-3">
+            <h4 class="font-extrabold text-slate-900 text-xs sm:text-sm">Shift Mix Count</h4>
+            <p class="text-[11px] text-slate-600">Distribution of shift codes in ${esc(yearMonth)}</p>
           </div>
           <div class="overflow-x-auto">
-            <table class="w-full text-xs text-left">
-              <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+            <table id="op-mix-table" class="roster-table w-full text-xs text-left">
+              <thead>
                 <tr>
-                  <th class="px-3 py-2.5 font-bold">Op</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-sky-700">D1</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-indigo-700">D2</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-violet-700">S3</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-purple-700">S4</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-rose-700">PH</th>
-                  <th class="px-2 py-2.5 text-right font-bold text-slate-500">OFF</th>
+                  <th class="px-3 py-2.5 font-extrabold text-slate-700">Op</th>
+                  <th data-col-idx="d1" class="px-2 py-2.5 text-right font-extrabold text-sky-700">D1</th>
+                  <th data-col-idx="d2" class="px-2 py-2.5 text-right font-extrabold text-indigo-700">D2</th>
+                  <th data-col-idx="s3" class="px-2 py-2.5 text-right font-extrabold text-violet-700">S3</th>
+                  <th data-col-idx="s4" class="px-2 py-2.5 text-right font-extrabold text-purple-700">S4</th>
+                  <th data-col-idx="ph" class="px-2 py-2.5 text-right font-extrabold text-rose-700">PH</th>
+                  <th data-col-idx="off" class="px-2 py-2.5 text-right font-extrabold text-slate-600">OFF</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-slate-100">
+              <tbody>
                 ${stats.opStats.map(op => `
-                  <tr>
-                    <td class="px-3 py-2.5 font-bold text-slate-800">${esc(op.name)}</td>
-                    <td class="px-2 py-2.5 text-right font-mono">${op.mix.D1}</td>
-                    <td class="px-2 py-2.5 text-right font-mono">${op.mix.D2}</td>
-                    <td class="px-2 py-2.5 text-right font-mono font-bold text-violet-700">${op.mix.S3}</td>
-                    <td class="px-2 py-2.5 text-right font-mono font-bold text-purple-700">${op.mix.S4}</td>
-                    <td class="px-2 py-2.5 text-right font-mono text-rose-700">${op.mix.PH}</td>
-                    <td class="px-2 py-2.5 text-right font-mono text-slate-400">${op.mix.OFF}</td>
+                  <tr data-hover-row="1">
+                    <td class="px-3 py-2.5 font-bold text-slate-900 bg-white cell-base-normal">${esc(op.name)}</td>
+                    <td data-col-idx="d1" class="px-2 py-2.5 text-right font-mono bg-white cell-base-normal">${op.mix.D1}</td>
+                    <td data-col-idx="d2" class="px-2 py-2.5 text-right font-mono bg-white cell-base-normal">${op.mix.D2}</td>
+                    <td data-col-idx="s3" class="px-2 py-2.5 text-right font-mono font-bold text-violet-700 bg-white cell-base-normal">${op.mix.S3}</td>
+                    <td data-col-idx="s4" class="px-2 py-2.5 text-right font-mono font-bold text-purple-700 bg-white cell-base-normal">${op.mix.S4}</td>
+                    <td data-col-idx="ph" class="px-2 py-2.5 text-right font-mono text-rose-700 bg-white cell-base-normal">${op.mix.PH}</td>
+                    <td data-col-idx="off" class="px-2 py-2.5 text-right font-mono text-slate-500 bg-white cell-base-normal">${op.mix.OFF}</td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -476,6 +476,10 @@ export function renderOperatorShiftsView(container, ctx) {
         </div>
       </div>
     `;
+
+    attachTableCrosshairHover(container.querySelector("#op-shift-grid-table"));
+    attachTableCrosshairHover(container.querySelector("#op-weekly-table"));
+    attachTableCrosshairHover(container.querySelector("#op-mix-table"));
 
     // Wire inline cell dropdown changes
     container.querySelectorAll("[data-op-date]").forEach(sel => {

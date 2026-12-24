@@ -36,6 +36,7 @@ const ICON_PATHS = {
   smartphone: `<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>`,
   copy: `<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
   arrowDown: `<path d="M12 5v14M19 12l-7 7-7-7"/>`,
+  arrowUp: `<path d="M12 19V5M5 12l7-7 7 7"/>`,
   arrowRight: `<path d="M5 12h14M13 5l7 7-7 7"/>`,
   bell: `<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>`,
   briefcase: `<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>`,
@@ -275,3 +276,74 @@ export function rejectModal({ title = "Reject OT Request", subtitle = "", chips 
     });
   });
 }
+
+// =========================================================================
+// Unified Crosshair Row + Column Hover Highlighter (Light & Dark Mode)
+// Highlights the full row (including sticky staff member cell) + active column
+// =========================================================================
+export function attachTableCrosshairHover(tableEl) {
+  if (!tableEl) return;
+  tableEl.classList.add("crosshair-table");
+
+  // Pre-index column cells for O(1) silky-smooth 60fps hover updates
+  const colIndex = new Map();
+  tableEl.querySelectorAll("[data-col-idx]").forEach(el => {
+    const key = el.dataset.colIdx;
+    if (!colIndex.has(key)) colIndex.set(key, []);
+    colIndex.get(key).push(el);
+  });
+
+  let activeRow = null;
+  let activeColKey = null;
+  let activeCell = null;
+
+  const clearHover = () => {
+    if (activeRow) {
+      activeRow.classList.remove("is-row-hover");
+      activeRow = null;
+    }
+    if (activeColKey !== null) {
+      const cells = colIndex.get(activeColKey) || [];
+      for (const c of cells) c.classList.remove("is-col-hover");
+      activeColKey = null;
+    }
+    if (activeCell) {
+      activeCell.classList.remove("is-cell-active");
+      activeCell = null;
+    }
+  };
+
+  tableEl.addEventListener("mouseover", (e) => {
+    const cell = e.target.closest("td, th");
+    if (!cell || !tableEl.contains(cell)) return;
+
+    const row = cell.closest("tr[data-hover-row]");
+    const colKey = cell.dataset.colIdx ?? null;
+
+    if (row !== activeRow) {
+      if (activeRow) activeRow.classList.remove("is-row-hover");
+      activeRow = row || null;
+      if (activeRow) activeRow.classList.add("is-row-hover");
+    }
+
+    if (colKey !== activeColKey) {
+      if (activeColKey !== null) {
+        for (const c of (colIndex.get(activeColKey) || [])) c.classList.remove("is-col-hover");
+      }
+      activeColKey = colKey;
+      if (activeColKey !== null) {
+        for (const c of (colIndex.get(activeColKey) || [])) c.classList.add("is-col-hover");
+      }
+    }
+
+    const nextActiveCell = (row && colKey !== null && cell.tagName === "TD") ? cell : null;
+    if (nextActiveCell !== activeCell) {
+      if (activeCell) activeCell.classList.remove("is-cell-active");
+      activeCell = nextActiveCell;
+      if (activeCell) activeCell.classList.add("is-cell-active");
+    }
+  });
+
+  tableEl.addEventListener("mouseleave", clearHover);
+}
+

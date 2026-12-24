@@ -13,7 +13,7 @@ import {
   buildRosterDayEvents, buildMonthEvents,
   syncSharedCalendarEvents, syncPersonalGoogleCalendar, downloadIcsFile
 } from "./gcal.js";
-import { icon, avatarBadge, openDrawer, confirmModal } from "./icons.js";
+import { icon, avatarBadge, openDrawer, confirmModal, attachTableCrosshairHover } from "./icons.js";
 
 /**
  * Unified Day Inspector Slide-Over Drawer (opens from Calendar or Staff Matrix).
@@ -294,62 +294,73 @@ function renderStaffMatrixView(container, ctx) {
   const colSpanAll = dates.length + 2;
 
   container.innerHTML = `
-    <!-- Staff Matrix Section Header & Legend -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5 text-[11px]">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <div class="flex items-center gap-1.5 mr-1">
-          <span class="w-6 h-6 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("users", "w-3.5 h-3.5")}</span>
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Staff Matrix</h3>
+    <!-- Framed Team Duty Matrix Card -->
+    <div id="matrix-section-anchor" class="app-card overflow-hidden">
+      <!-- Dedicated Matrix Section Header Band -->
+      <div class="section-header-matrix px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2.5">
+          <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shadow-sm shrink-0">${icon("users", "w-4 h-4")}</span>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight">Team Duty Matrix</h3>
+              <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold font-mono">${operatorRows.length + engineerRows.length} staff</span>
+            </div>
+            <p class="text-[11px] text-slate-500">Hover any cell to trace staff row &amp; date column · Click to edit</p>
+          </div>
         </div>
-        <span class="px-1.5 py-0.5 rounded bg-sky-600 text-white font-bold text-[10px]">D1/U1</span>
-        <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">D2/P1</span>
-        <span class="px-1.5 py-0.5 rounded bg-purple-600 text-white font-bold text-[10px]">S4</span>
-        <span class="px-1.5 py-0.5 rounded bg-violet-600 text-white font-bold text-[10px]">S3</span>
-        <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px]">CO</span>
-        <span class="px-1.5 py-0.5 rounded bg-teal-600 text-white font-bold text-[10px]">CO-AM</span>
-        <span class="px-1.5 py-0.5 rounded bg-cyan-600 text-white font-bold text-[10px]">CO-PM</span>
-        <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">AL/OFF</span>
-      </div>
-      <button type="button" id="matrix-open-op-tab" class="text-xs font-bold text-indigo-600 hover:underline">
-        Edit OP1/OP2 Shift Board →
-      </button>
-    </div>
 
-    <div class="app-card overflow-hidden">
+        <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+          <span class="px-1.5 py-0.5 rounded bg-sky-600 text-white font-bold">D1/U1</span>
+          <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold">D2/P1</span>
+          <span class="px-1.5 py-0.5 rounded bg-purple-600 text-white font-bold">S4</span>
+          <span class="px-1.5 py-0.5 rounded bg-violet-600 text-white font-bold">S3</span>
+          <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">CO</span>
+          <span class="px-1.5 py-0.5 rounded bg-teal-600 text-white font-bold">CO-AM</span>
+          <span class="px-1.5 py-0.5 rounded bg-cyan-600 text-white font-bold">CO-PM</span>
+          <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold border border-amber-200">AL/OFF</span>
+          <button type="button" id="matrix-jump-cal" class="hidden sm:inline-flex items-center gap-1 ml-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold transition-colors" title="Scroll to Monthly Calendar">
+            ${icon("arrowDown", "w-3 h-3")}<span>Calendar</span>
+          </button>
+          <button type="button" id="matrix-open-op-tab" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shadow-xs transition-colors">
+            <span>OP1/OP2 Board →</span>
+          </button>
+        </div>
+      </div>
+
       <div class="overflow-x-auto">
-        <table class="w-full text-[11px] border-collapse">
+        <table id="staff-matrix-table" class="roster-table w-full text-[11px]">
           <thead>
-            <tr class="bg-slate-50 border-b border-slate-200">
-              <th class="sticky-col-left bg-slate-50 px-3 py-2 text-left font-bold text-slate-700 border-r border-slate-200 min-w-[148px]">Staff Member</th>
-              ${dates.map(({ dateStr, dayNum, dow, dayName }) => {
+            <tr>
+              <th class="sticky-col-left px-3 py-2 text-left font-extrabold text-slate-700 min-w-[154px]">Staff Member</th>
+              ${dates.map(({ dateStr, dayNum, dow, dayName }, colIdx) => {
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
                 const colTint = isToday
-                  ? "bg-emerald-50 text-emerald-800"
+                  ? "bg-emerald-100 text-emerald-900"
                   : ph || dow === 0
-                    ? "bg-rose-50/70 text-rose-700"
+                    ? "bg-rose-50 text-rose-700"
                     : dow === 6
-                      ? "bg-indigo-50/60 text-indigo-700"
-                      : "text-slate-600";
+                      ? "bg-indigo-50 text-indigo-700"
+                      : "text-slate-700";
                 return `
-                  <th class="px-1 py-1.5 text-center border-r border-slate-200/70 min-w-[38px] ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
-                    <div class="text-[9px] uppercase font-semibold opacity-75">${dayName.slice(0, 2)}</div>
-                    <div class="font-mono font-bold text-[11px] ${isToday ? "underline" : ""}">${dayNum}</div>
+                  <th data-col-idx="${colIdx}" class="px-1 py-1.5 text-center min-w-[38px] transition-colors ${colTint}" title="${esc(ph ? `${dateStr} · ${ph.nameEn}` : dateStr)}">
+                    <div class="text-[9px] uppercase font-bold opacity-80">${dayName.slice(0, 2)}</div>
+                    <div class="font-mono font-extrabold text-[11px] ${isToday ? "underline decoration-2" : ""}">${dayNum}</div>
                   </th>`;
               }).join("")}
-              <th class="px-2.5 py-1.5 text-right font-bold text-slate-600 bg-slate-50 border-l border-slate-200 min-w-[58px]">Shifts</th>
+              <th data-col-idx="total" class="px-2.5 py-1.5 text-right font-extrabold text-slate-700 min-w-[60px]">Shifts</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100">
+          <tbody>
             <!-- Group 1: Frontline Shift Operators (OP1 / OP2 / OP3) -->
-            <tr class="bg-indigo-50/50">
-              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">
+            <tr class="bg-indigo-50/80">
+              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-indigo-800">
                 Frontline Shift Operators · D1 (1500–2300) · D2 (2200–0800) · S3 (1400–2000) · S4 (1900–0600) · PH (9h)
               </td>
             </tr>
             ${operatorRows.map(op => {
               let workCount = 0;
-              const cellsHtml = dates.map(({ dateStr, dow }) => {
+              const cellsHtml = dates.map(({ dateStr, dow }, colIdx) => {
                 const row = state.rosterMap[dateStr] || {};
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
@@ -358,26 +369,26 @@ function renderStaffMatrixView(container, ctx) {
                 if (meta?.working) workCount++;
 
                 const cellBg = isToday
-                  ? "bg-emerald-50/40"
+                  ? "bg-emerald-50/70"
                   : ph || dow === 0
-                    ? "bg-rose-50/35"
+                    ? "bg-rose-50/45"
                     : dow === 6
-                      ? "bg-indigo-50/25"
-                      : "bg-white";
+                      ? "bg-indigo-50/40"
+                      : "bg-white cell-base-normal";
 
                 return `
-                  <td data-matrix-op-day="${dateStr}" class="px-0.5 py-1 text-center border-r border-slate-100 cursor-pointer hover:bg-indigo-50/70 transition-colors ${cellBg}" title="${esc(meta ? `${op.name}: ${code} (${meta.window})` : `${op.name}: unassigned`)}">
-                    <div class="flex items-center justify-center min-h-[22px]">
+                  <td data-col-idx="${colIdx}" data-matrix-op-day="${dateStr}" class="px-0.5 py-1 text-center cursor-pointer ${cellBg}" title="${esc(meta ? `${op.name}: ${code} (${meta.window})` : `${op.name}: unassigned`)}">
+                    <div class="flex items-center justify-center min-h-[24px]">
                       ${code && meta
-                        ? `<span class="px-1.5 py-0.5 rounded font-mono font-bold text-[9px] leading-none ${meta.badgeCls}">${esc(code)}</span>`
-                        : `<span class="text-slate-300 text-[9px]">·</span>`}
+                        ? `<span class="px-1.5 py-0.5 rounded font-mono font-bold text-[9px] leading-none shadow-2xs ${meta.badgeCls}">${esc(code)}</span>`
+                        : `<span class="text-slate-300 text-[10px]">·</span>`}
                     </div>
                   </td>`;
               }).join("");
 
               return `
-                <tr class="hover:bg-slate-50/70">
-                  <td class="sticky-col-left bg-white px-3 py-1.5 border-r border-slate-200">
+                <tr data-hover-row="1">
+                  <td class="sticky-col-left bg-white cell-base-normal px-3 py-1.5">
                     <div class="flex items-center gap-2">
                       ${avatarBadge(op.name, "xs")}
                       <div class="min-w-0">
@@ -387,19 +398,19 @@ function renderStaffMatrixView(container, ctx) {
                     </div>
                   </td>
                   ${cellsHtml}
-                  <td class="px-2.5 py-1.5 text-right font-mono font-bold text-indigo-700 bg-slate-50/50 border-l border-slate-200">${workCount}</td>
+                  <td data-col-idx="total" class="px-2.5 py-1.5 text-right font-mono font-extrabold text-indigo-700 bg-slate-50/80">${workCount}</td>
                 </tr>`;
             }).join("")}
 
             <!-- Group 2: Engineers & Backup -->
-            <tr class="bg-slate-100/80">
-              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+            <tr class="bg-slate-100">
+              <td colspan="${colSpanAll}" class="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
                 Engineers &amp; Backup · U1/U2 (UAT) · P1/P2 (PROD) · CO / CO-AM / CO-PM (Comp-Off)
               </td>
             </tr>
             ${engineerRows.map(staff => {
               let shiftCount = 0;
-              const cellsHtml = dates.map(({ dateStr, dow }) => {
+              const cellsHtml = dates.map(({ dateStr, dow }, colIdx) => {
                 const row = state.rosterMap[dateStr] || {};
                 const ph = state.holidays[dateStr];
                 const isToday = dateStr === todayStr;
@@ -416,34 +427,34 @@ function renderStaffMatrixView(container, ctx) {
                 }
 
                 const cellBg = isToday
-                  ? "bg-emerald-50/40"
+                  ? "bg-emerald-50/70"
                   : ph || dow === 0
-                    ? "bg-rose-50/35"
+                    ? "bg-rose-50/45"
                     : dow === 6
-                      ? "bg-indigo-50/25"
-                      : "bg-white";
+                      ? "bg-indigo-50/40"
+                      : "bg-white cell-base-normal";
 
                 return `
-                  <td data-matrix-day="${dateStr}" class="px-0.5 py-1 text-center border-r border-slate-100 cursor-pointer hover:bg-indigo-50/70 transition-colors ${cellBg}">
-                    <div class="flex flex-col items-center justify-center gap-0.5 min-h-[22px]">
+                  <td data-col-idx="${colIdx}" data-matrix-day="${dateStr}" class="px-0.5 py-1 text-center cursor-pointer ${cellBg}">
+                    <div class="flex flex-col items-center justify-center gap-0.5 min-h-[24px]">
                       ${tags.join("")}
                     </div>
                   </td>`;
               }).join("");
 
               return `
-                <tr class="hover:bg-slate-50/70">
-                  <td class="sticky-col-left bg-white px-3 py-1.5 border-r border-slate-200">
+                <tr data-hover-row="1">
+                  <td class="sticky-col-left bg-white cell-base-normal px-3 py-1.5">
                     <div class="flex items-center gap-2">
                       ${avatarBadge(staff.name, "xs")}
                       <div class="min-w-0">
-                        <div class="font-bold text-slate-800 truncate leading-tight">${esc(staff.name)}</div>
-                        <div class="text-[9px] text-slate-400 truncate leading-tight">${esc(staff.team)}</div>
+                        <div class="font-bold text-slate-900 truncate leading-tight">${esc(staff.name)}</div>
+                        <div class="text-[9px] text-slate-500 truncate leading-tight">${esc(staff.team)}</div>
                       </div>
                     </div>
                   </td>
                   ${cellsHtml}
-                  <td class="px-2.5 py-1.5 text-right font-mono font-bold text-slate-700 bg-slate-50/50 border-l border-slate-200">${shiftCount}</td>
+                  <td data-col-idx="total" class="px-2.5 py-1.5 text-right font-mono font-extrabold text-slate-800 bg-slate-50/80">${shiftCount}</td>
                 </tr>`;
             }).join("")}
           </tbody>
@@ -452,6 +463,11 @@ function renderStaffMatrixView(container, ctx) {
     </div>
   `;
 
+  attachTableCrosshairHover(document.getElementById("staff-matrix-table"));
+
+  document.getElementById("matrix-jump-cal")?.addEventListener("click", () => {
+    document.getElementById("calendar-section-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   document.getElementById("matrix-open-op-tab")?.addEventListener("click", () => onSwitchToOperators?.());
   container.querySelectorAll("[data-matrix-op-day]").forEach(td => {
     td.addEventListener("click", () => onSwitchToOperators?.());
@@ -650,8 +666,14 @@ export function renderSchedulePage(container, ctx) {
 
   if (activeView === "combined") {
     body.innerHTML = `
-      <div class="space-y-5">
+      <div>
         <div id="sched-matrix-slot"></div>
+        <div class="workspace-divider" aria-hidden="true">
+          <span class="workspace-divider-pill">
+            ${icon("calendar", "w-3.5 h-3.5 text-teal-600")}
+            <span>Monthly Visual Calendar</span>
+          </span>
+        </div>
         <div id="sched-calendar-slot"></div>
       </div>
     `;

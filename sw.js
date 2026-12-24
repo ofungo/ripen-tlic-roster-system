@@ -1,4 +1,4 @@
-const CACHE_NAME = "ripen-tlic-roster-v9";
+const CACHE_NAME = "ripen-tlic-roster-v10";
 const CORE_ASSETS = ["./", "./index.html", "./css/styles.css", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

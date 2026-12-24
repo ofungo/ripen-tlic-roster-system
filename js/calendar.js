@@ -28,7 +28,7 @@ export function renderCalendarView(container, ctx) {
 
   const desktopCells = [];
   for (let i = 0; i < firstDow; i++) {
-    desktopCells.push(`<div class="bg-slate-50/70 border-b border-r border-slate-200/80 min-h-[82px]"></div>`);
+    desktopCells.push(`<div class="cal-day-empty min-h-[86px]"></div>`);
   }
 
   const mobileCards = [];
@@ -51,9 +51,9 @@ export function renderCalendarView(container, ctx) {
 
     const dimmed = f.myOnly && !involvesMe && !ph;
 
-    let bg = "bg-white";
-    if (ph) bg = "bg-rose-50/55";
-    else if (isWeekend) bg = "bg-slate-50/75";
+    let cellTone = "";
+    if (ph) cellTone = "cal-day-ph";
+    else if (isWeekend) cellTone = "cal-day-weekend";
 
     const pills = [];
     if (ph) {
@@ -84,12 +84,12 @@ export function renderCalendarView(container, ctx) {
     }
 
     desktopCells.push(`
-      <div data-cal-day="${dateStr}" class="${bg} ${dimmed ? "opacity-30" : ""} ${isToday ? "ring-2 ring-inset ring-emerald-500/80" : ""} border-b border-r border-slate-200/80 min-h-[82px] p-1.5 cursor-pointer hover:bg-indigo-50/40 transition-colors flex flex-col gap-1 group">
+      <div data-cal-day="${dateStr}" class="cal-day-cell ${cellTone} ${dimmed ? "opacity-30" : ""} ${isToday ? "ring-2 ring-inset ring-emerald-500/80" : ""} min-h-[86px] p-1.5 cursor-pointer relative flex flex-col gap-1 group">
         <div class="flex items-center justify-between">
-          <span class="text-[11px] font-bold font-mono ${isToday ? "bg-emerald-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center" : dow === 0 || ph ? "text-rose-600" : dow === 6 ? "text-indigo-600" : "text-slate-700"}">${dayNum}</span>
+          <span class="text-[11px] font-bold font-mono ${isToday ? "bg-emerald-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center shadow-xs" : dow === 0 || ph ? "text-rose-600" : dow === 6 ? "text-indigo-600" : "text-slate-700"}">${dayNum}</span>
           <div class="flex items-center gap-1">
             ${warnings.length ? `<span class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold" title="${esc(warnings.join("; "))}">${icon("alert", "w-2.5 h-2.5")}${warnings.length}</span>` : ""}
-            <span class="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-indigo-600 transition-opacity">Edit</span>
+            <span class="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold transition-opacity">Edit</span>
           </div>
         </div>
         <div class="space-y-0.5 overflow-hidden">${pills.join("")}</div>
@@ -128,48 +128,62 @@ export function renderCalendarView(container, ctx) {
   ];
 
   container.innerHTML = `
-    <!-- Section Header & Compact Filter Chips -->
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="flex items-center gap-1.5 mr-1">
-          <span class="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("calendar", "w-3.5 h-3.5")}</span>
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Monthly Calendar</h3>
+    <!-- Framed Monthly Calendar Workspace Card -->
+    <div id="calendar-section-anchor" class="app-card overflow-hidden">
+      <!-- Dedicated Calendar Section Header Band -->
+      <div class="section-header-calendar px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2.5">
+          <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center shadow-sm shrink-0">${icon("calendar", "w-4 h-4")}</span>
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight">Monthly Visual Calendar</h3>
+              <span class="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold font-mono">${esc(yearMonth)}</span>
+            </div>
+            <p class="text-[11px] text-slate-500">Click any date tile to inspect or edit UAT/PROD shifts, leave &amp; OT</p>
+          </div>
         </div>
+
         <div class="flex flex-wrap items-center gap-1.5">
           ${filterChips.map(c => {
             const on = Boolean(f[c.key]);
             return `
-              <button type="button" data-cal-chip="${c.key}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${on ? c.activeCls : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"}">
+              <button type="button" data-cal-chip="${c.key}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${on ? c.activeCls : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"}">
                 ${on ? icon("check", "w-3 h-3") : ""}
                 <span>${c.label}</span>
               </button>`;
           }).join("")}
+          <button type="button" id="cal-jump-matrix" class="hidden sm:inline-flex items-center gap-1 ml-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold transition-colors" title="Scroll back to Staff Matrix">
+            ${icon("arrowUp", "w-3 h-3")}<span>Matrix</span>
+          </button>
         </div>
       </div>
-      <span class="text-[11px] text-slate-400 hidden sm:inline">Click any day to edit shifts, mark leave, or log OT</span>
-    </div>
 
-    <!-- Desktop Compact 7-Column Calendar Grid -->
-    <div class="hidden md:block app-card overflow-hidden">
-      <div class="grid grid-cols-7 bg-slate-50/90 border-b border-slate-200 text-center text-[11px] font-bold text-slate-600">
-        <div class="py-1.5 text-rose-600">Sun</div>
-        <div class="py-1.5">Mon</div>
-        <div class="py-1.5">Tue</div>
-        <div class="py-1.5">Wed</div>
-        <div class="py-1.5">Thu</div>
-        <div class="py-1.5">Fri</div>
-        <div class="py-1.5 text-indigo-600">Sat</div>
+      <!-- Desktop Compact 7-Column Calendar Grid -->
+      <div class="hidden md:block">
+        <div class="grid grid-cols-7 bg-slate-100 border-b-2 border-slate-300 text-center text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+          <div class="py-2 text-rose-600 border-r border-slate-200">Sun</div>
+          <div class="py-2 border-r border-slate-200">Mon</div>
+          <div class="py-2 border-r border-slate-200">Tue</div>
+          <div class="py-2 border-r border-slate-200">Wed</div>
+          <div class="py-2 border-r border-slate-200">Thu</div>
+          <div class="py-2 border-r border-slate-200">Fri</div>
+          <div class="py-2 text-indigo-600">Sat</div>
+        </div>
+        <div class="grid grid-cols-7 cal-grid-wrap">
+          ${desktopCells.join("")}
+        </div>
       </div>
-      <div class="grid grid-cols-7 border-l border-slate-200/80">
-        ${desktopCells.join("")}
-      </div>
-    </div>
 
-    <!-- Mobile Responsive Agenda View -->
-    <div class="md:hidden space-y-2">
-      ${mobileCards.length ? mobileCards.join("") : `<div class="app-card p-6 text-center text-xs text-slate-400">No matching shifts found for this filter.</div>`}
+      <!-- Mobile Responsive Agenda View -->
+      <div class="md:hidden p-3 space-y-2">
+        ${mobileCards.length ? mobileCards.join("") : `<div class="p-6 text-center text-xs text-slate-400">No matching shifts found for this filter.</div>`}
+      </div>
     </div>
   `;
+
+  document.getElementById("cal-jump-matrix")?.addEventListener("click", () => {
+    document.getElementById("matrix-section-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   container.querySelectorAll("[data-cal-chip]").forEach(btn => {
     btn.addEventListener("click", () => {

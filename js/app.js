@@ -399,13 +399,13 @@ function renderHome(container, ctx) {
 
     <!-- Smart 1-Click Roster-to-OT Card (Only shown when unlogged shifts exist) -->
     ${unloggedShifts.length > 0 ? `
-      <section class="app-card p-5 mb-6 border-indigo-200/80 bg-gradient-to-r from-indigo-50/70 via-white to-white">
+      <section class="app-card banner-accent-surface p-5 mb-6">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <div class="flex items-center gap-2.5">
-            <span class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">${icon("bolt", "w-4 h-4")}</span>
+            <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white flex items-center justify-center shadow-sm">${icon("bolt", "w-4 h-4")}</span>
             <div>
-              <h3 class="font-bold text-slate-900 text-sm">Quick-Log Your Recent Rostered Shifts</h3>
-              <p class="text-xs text-slate-500">Detected ${unloggedShifts.length} completed shift${unloggedShifts.length > 1 ? "s" : ""} this month with no OT logged yet</p>
+              <h3 class="font-extrabold text-slate-900 text-sm">Quick-Log Your Recent Rostered Shifts</h3>
+              <p class="text-xs text-slate-600">Detected ${unloggedShifts.length} completed shift${unloggedShifts.length > 1 ? "s" : ""} this month with no OT logged yet</p>
             </div>
           </div>
           ${unloggedShifts.length > 1 ? `<button id="home-batch-log-drawer" class="text-xs font-bold text-indigo-600 hover:text-indigo-800">Batch Log All →</button>` : ""}
@@ -432,7 +432,7 @@ function renderHome(container, ctx) {
 
     <!-- Today's Operational Snapshot (4 KPI Cards) -->
     <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-      <div class="app-card p-5">
+      <div class="app-card app-card-interactive kpi-accent-indigo p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-indigo-600">
           <span>My OT Balance</span>
           <span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("wallet", "w-4 h-4")}</span>
@@ -441,7 +441,7 @@ function renderHome(container, ctx) {
           <span class="text-2xl font-extrabold font-mono text-slate-900">${myBal.balance}h</span>
           <span class="text-xs font-semibold text-slate-500">(${myBal.equivDays} days)</span>
         </div>
-        <div class="w-full bg-slate-100 rounded-full h-1.5 mt-2.5 overflow-hidden">
+        <div class="w-full bg-slate-200/80 rounded-full h-1.5 mt-2.5 overflow-hidden">
           <div class="${myBal.balance >= alertHrs ? "bg-amber-500" : "bg-indigo-600"} h-1.5 rounded-full" style="width:${myBalPct}%"></div>
         </div>
         <div class="text-[11px] text-slate-500 mt-2 flex items-center justify-between">
@@ -450,7 +450,7 @@ function renderHome(container, ctx) {
         </div>
       </div>
 
-      <div class="app-card p-5">
+      <div class="app-card app-card-interactive kpi-accent-sky p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-sky-700">
           <span>Today's UAT (16:30)</span>
           ${todayUatOp ? `<span class="px-1.5 py-0.5 rounded bg-sky-600 text-white font-mono text-[10px] font-bold">${esc(todayUatOp.code)} · 1500–2300</span>` : `<span class="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">${icon("sun", "w-4 h-4")}</span>`}
@@ -464,7 +464,7 @@ function renderHome(container, ctx) {
         </div>
       </div>
 
-      <div class="app-card p-5">
+      <div class="app-card app-card-interactive kpi-accent-violet p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-indigo-700">
           <span>Today's PROD (20:00)</span>
           ${todayPrdOp ? `<span class="px-1.5 py-0.5 rounded ${OP_SHIFT_META[todayPrdOp.code]?.badgeCls || "bg-indigo-600 text-white"} font-mono text-[10px] font-bold">${esc(todayPrdOp.code)} · ${esc(OP_SHIFT_META[todayPrdOp.code]?.window || "")}</span>` : `<span class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">${icon("moon", "w-4 h-4")}</span>`}
@@ -478,7 +478,7 @@ function renderHome(container, ctx) {
         </div>
       </div>
 
-      <div class="app-card p-5">
+      <div class="app-card app-card-interactive kpi-accent-amber p-5">
         <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-700">
           <span>Office &amp; Off Today</span>
           <span class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">${icon("briefcase", "w-4 h-4")}</span>
